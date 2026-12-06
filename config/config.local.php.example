@@ -1,0 +1,17 @@
+<?php
+/**
+ * Local Configuration Override Template
+ *
+ * Copy to config.local.php (or let setup.php generate it) to customize
+ * database credentials and environment settings without editing config.php.
+ */
+
+define('APP_ENV', 'development'); // 'development' or 'production'
+define('APP_TIMEZONE', 'UTC');
+
+define('DB_HOST', '127.0.0.1');
+define('DB_PORT', '3306');
+define('DB_NAME', 'doctor_practice_db');
+define('DB_USER', 'root');
+define('DB_PASS', '');
+define('DB_CHARSET', 'utf8mb4');

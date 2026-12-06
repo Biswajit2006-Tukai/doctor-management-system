@@ -1,0 +1,322 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/../../includes/bootstrap.php';
+
+$currentUser = require_role([ROLE_RECEPTIONIST, ROLE_ADMIN, ROLE_DOCTOR]);
+$pdo         = get_db();
+
+$isDoctorUser = ($currentUser['role_slug'] === ROLE_DOCTOR);
+$canFrontDesk = in_array($currentUser['role_slug'], [ROLE_RECEPTIONIST, ROLE_ADMIN], true);
+$ownDoctorId  = null;
+
+if ($isDoctorUser) {
+    $docStmt = $pdo->prepare('SELECT id FROM doctors WHERE user_id = ? LIMIT 1');
+    $docStmt->execute([(int) $currentUser['id']]);
+    $row         = $docStmt->fetch();
+    $ownDoctorId = $row ? (int) $row['id'] : 0;
+}
+
+if (is_post()) {
+    require_valid_csrf();
+    $action = (string) ($_POST['action'] ?? '');
+    if ($action === 'queue_status') {
+        $apptId    = (int) ($_POST['appointment_id'] ?? 0);
+        $newStatus = (string) ($_POST['new_status'] ?? '');
+
+        $res = update_appointment_status(
+            $pdo,
+            $apptId,
+            $newStatus,
+            (int) $currentUser['id'],
+            $isDoctorUser ? $ownDoctorId : null
+        );
+        if ($res['ok']) {
+            $tokenNote = !empty($res['token_code']) ? ' (Token ' . $res['token_code'] . ')' : '';
+            set_flash('success', 'Queue status updated to ' . appointment_status_meta($newStatus)['label'] . $tokenNote . '.');
+        } else {
+            set_flash('danger', $res['error'] ?? 'Could not update queue status.');
+        }
+        redirect('modules/queue/index.php');
+    }
+}
+
+$filterDoctor = $isDoctorUser ? (int) $ownDoctorId : (int) ($_GET['doctor'] ?? 0);
+$filterStatus = trim((string) ($_GET['status'] ?? ''));
+$search       = trim((string) ($_GET['q'] ?? ''));
+
+$sql = "SELECT a.*, p.patient_code, p.first_name, p.last_name, p.phone AS patient_phone,
+               u.full_name AS doctor_name, d.specialization, d.room_number,
+               i.id AS active_invoice_id,
+               c.id AS existing_consultation_id
+        FROM appointments a
+        INNER JOIN patients p ON p.id = a.patient_id
+        INNER JOIN doctors d ON d.id = a.doctor_id
+        INNER JOIN users u ON u.id = d.user_id
+        LEFT JOIN invoices i ON i.appointment_id = a.id AND i.payment_status != 'void'
+        LEFT JOIN consultations c ON c.appointment_id = a.id
+        WHERE a.appointment_date = CURDATE()";
+$params = [];
+
+if ($isDoctorUser) {
+    $sql .= ' AND a.doctor_id = ?';
+    $params[] = (int) $ownDoctorId;
+} elseif ($filterDoctor > 0) {
+    $sql .= ' AND a.doctor_id = ?';
+    $params[] = $filterDoctor;
+}
+
+if ($filterStatus !== '') {
+    $sql .= ' AND a.status = ?';
+    $params[] = $filterStatus;
+}
+if ($search !== '') {
+    $sql .= ' AND (a.token_code LIKE ? OR a.appointment_number LIKE ? OR p.first_name LIKE ? OR p.last_name LIKE ? OR p.patient_code LIKE ?)';
+    $like = '%' . $search . '%';
+    array_push($params, $like, $like, $like, $like, $like);
+}
+
+$sql .= " ORDER BY
+            CASE a.status
+                WHEN 'in_consultation' THEN 1
+                WHEN 'in_progress' THEN 1
+                WHEN 'waiting' THEN 2
+                WHEN 'checked_in' THEN 2
+                WHEN 'arrived' THEN 3
+                WHEN 'confirmed' THEN 4
+                WHEN 'scheduled' THEN 5
+                WHEN 'completed' THEN 6
+                ELSE 7
+            END ASC,
+            COALESCE(a.token_number, 999999) ASC,
+            a.appointment_time ASC";
+
+$stmt = $pdo->prepare($sql);
+$stmt->execute($params);
+$queueItems = $stmt->fetchAll();
+
+// Summary counters for today
+$counts = [
+    'total'           => 0,
+    'arrived_waiting' => 0,
+    'in_consultation' => 0,
+    'completed'       => 0,
+    'no_show'         => 0,
+];
+foreach ($queueItems as $item) {
+    $counts['total']++;
+    if (in_array($item['status'], ['arrived', 'waiting', 'checked_in'], true)) {
+        $counts['arrived_waiting']++;
+    } elseif (in_array($item['status'], ['in_consultation', 'in_progress'], true)) {
+        $counts['in_consultation']++;
+    } elseif ($item['status'] === 'completed') {
+        $counts['completed']++;
+    } elseif ($item['status'] === 'no_show') {
+        $counts['no_show']++;
+    }
+}
+
+$doctors = get_doctors_list($pdo, false);
+
+$pageTitle   = $isDoctorUser ? "Today's Patient Queue" : 'Reception Queue Board';
+$activeMenu  = 'queue';
+$breadcrumbs = [
+    ['label' => 'Dashboard', 'href' => url(role_dashboard_path($currentUser['role_slug']))],
+    ['label' => $pageTitle],
+];
+require_once __DIR__ . '/../../includes/header.php';
+require_once __DIR__ . '/../../includes/sidebar.php';
+?>
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+    <div>
+        <h2 class="h4 fw-bold mb-1"><?= e($pageTitle) ?> (<?= e(date('M j, Y')) ?>)</h2>
+        <p class="text-muted small mb-0">Live view of today's scheduled appointments and walk-in tokens.</p>
+    </div>
+    <div class="d-flex gap-2 no-print">
+        <button type="button" class="btn btn-outline-secondary btn-sm" onclick="window.print()">
+            <i class="bi bi-printer me-1"></i>Print Queue
+        </button>
+        <?php if ($canFrontDesk): ?>
+            <a href="<?= e(url('modules/queue/walkin.php')) ?>" class="btn btn-primary btn-sm">
+                <i class="bi bi-person-walking me-1"></i>Register Walk-In
+            </a>
+            <a href="<?= e(url('modules/appointments/index.php')) ?>" class="btn btn-outline-primary btn-sm">
+                <i class="bi bi-calendar-plus me-1"></i>Book Appointment
+            </a>
+        <?php endif; ?>
+    </div>
+</div>
+
+<!-- Summary Strip -->
+<div class="row g-3 mb-4">
+    <div class="col-6 col-md-3">
+        <div class="kpi-card py-3">
+            <div class="text-muted small fw-semibold">Today's Total</div>
+            <div class="fs-4 fw-bold"><?= e((string) $counts['total']) ?></div>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="kpi-card py-3">
+            <div class="text-muted small fw-semibold">Arrived / Waiting</div>
+            <div class="fs-4 fw-bold text-warning"><?= e((string) $counts['arrived_waiting']) ?></div>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="kpi-card py-3">
+            <div class="text-muted small fw-semibold">In Consultation</div>
+            <div class="fs-4 fw-bold text-primary-teal"><?= e((string) $counts['in_consultation']) ?></div>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="kpi-card py-3">
+            <div class="text-muted small fw-semibold">Completed / No-show</div>
+            <div class="fs-4 fw-bold text-success"><?= e((string) $counts['completed']) ?> <span class="text-muted fs-6">/ <?= e((string) $counts['no_show']) ?></span></div>
+        </div>
+    </div>
+</div>
+
+<div class="card-clean p-4">
+    <form method="get" action="<?= e(url('modules/queue/index.php')) ?>" class="row g-2 mb-3">
+        <div class="col-md-4">
+            <input type="text" class="form-control form-control-sm" name="q" value="<?= e($search) ?>" placeholder="Search token, patient name, ID...">
+        </div>
+        <?php if (!$isDoctorUser): ?>
+            <div class="col-md-4">
+                <select name="doctor" class="form-select form-select-sm">
+                    <option value="0">All Doctors</option>
+                    <?php foreach ($doctors as $d): ?>
+                        <option value="<?= e((string) $d['id']) ?>" <?= $filterDoctor === (int) $d['id'] ? 'selected' : '' ?>><?= e($d['full_name']) ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+        <?php endif; ?>
+        <div class="col-md-3">
+            <select name="status" class="form-select form-select-sm">
+                <option value="">All Queue Statuses</option>
+                <?php foreach (['scheduled', 'confirmed', 'arrived', 'waiting', 'in_consultation', 'completed', 'no_show', 'cancelled'] as $st): ?>
+                    <option value="<?= e($st) ?>" <?= $filterStatus === $st ? 'selected' : '' ?>><?= e(appointment_status_meta($st)['label']) ?></option>
+                <?php endforeach; ?>
+            </select>
+        </div>
+        <div class="col-md-1 d-grid">
+            <button type="submit" class="btn btn-outline-secondary btn-sm"><i class="bi bi-funnel"></i></button>
+        </div>
+    </form>
+
+    <div class="table-responsive">
+        <table class="table table-hover align-middle small mb-0">
+            <thead class="table-light">
+                <tr>
+                    <th>Token</th>
+                    <th>Patient</th>
+                    <th>Doctor</th>
+                    <th>Time &amp; Type</th>
+                    <th>Status</th>
+                    <th class="text-end">Queue Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php if (empty($queueItems)): ?>
+                    <tr>
+                        <td colspan="6" class="text-center text-muted py-5">
+                            <i class="bi bi-calendar2-check fs-2 d-block mb-2"></i>
+                            No appointments or walk-ins in today's queue.
+                        </td>
+                    </tr>
+                <?php else: ?>
+                    <?php foreach ($queueItems as $q): ?>
+                        <?php $meta = appointment_status_meta($q['status']); ?>
+                        <tr>
+                            <td>
+                                <?php if (!empty($q['token_code'])): ?>
+                                    <span class="token-pill"><?= e($q['token_code']) ?></span>
+                                <?php else: ?>
+                                    <span class="badge badge-neutral">Pending</span>
+                                <?php endif; ?>
+                            </td>
+                            <td>
+                                <a href="<?= e(url('modules/patients/view.php?id=' . (int) $q['patient_id'])) ?>" class="fw-semibold text-decoration-none">
+                                    <?= e($q['first_name'] . ' ' . $q['last_name']) ?>
+                                </a>
+                                <div class="text-muted" style="font-size: 0.75rem;">
+                                    <?= e($q['patient_code']) ?> &middot; <?= e($q['patient_phone']) ?>
+                                </div>
+                            </td>
+                            <td>
+                                <div class="fw-semibold"><?= e($q['doctor_name']) ?></div>
+                                <div class="text-muted" style="font-size: 0.75rem;">
+                                    <?= e($q['specialization']) ?>
+                                    <?= !empty($q['room_number']) ? ' &middot; ' . e($q['room_number']) : '' ?>
+                                </div>
+                            </td>
+                            <td>
+                                <div class="fw-semibold"><?= e(format_time_12h($q['appointment_time'])) ?></div>
+                                <div>
+                                    <?= (int) $q['is_walk_in'] === 1
+                                        ? '<span class="badge badge-walkin">Walk-In</span>'
+                                        : '<span class="badge badge-appointment">Appointment</span>' ?>
+                                </div>
+                            </td>
+                            <td><span class="badge bg-<?= e($meta['badge']) ?>"><?= e($meta['label']) ?></span></td>
+                            <td class="text-end text-nowrap">
+                                <?php if ($isDoctorUser && $q['status'] !== 'cancelled'): ?>
+                                    <a href="<?= e(url('modules/consultations/form.php?appointment_id=' . (int) $q['id'])) ?>" class="btn btn-primary btn-sm mb-1 no-print">
+                                        <i class="bi bi-clipboard2-pulse me-1"></i><?= !empty($q['existing_consultation_id']) ? 'Open Consult' : 'Consult' ?>
+                                    </a>
+                                <?php endif; ?>
+                                <?php
+                                $buttons = $canFrontDesk
+                                    ? [
+                                        'arrived'         => ['label' => 'Arrived', 'cls' => 'outline-info'],
+                                        'waiting'         => ['label' => 'Waiting', 'cls' => 'outline-warning'],
+                                        'in_consultation' => ['label' => 'In Consult', 'cls' => 'outline-primary'],
+                                        'completed'       => ['label' => 'Completed', 'cls' => 'outline-success'],
+                                        'no_show'         => ['label' => 'No-show', 'cls' => 'outline-danger'],
+                                    ]
+                                    : [
+                                        'in_consultation' => ['label' => 'Start Consult', 'cls' => 'outline-primary'],
+                                        'completed'       => ['label' => 'Complete', 'cls' => 'outline-success'],
+                                        'no_show'         => ['label' => 'No-show', 'cls' => 'outline-danger'],
+                                    ];
+                                foreach ($buttons as $stKey => $btn):
+                                    if ($q['status'] === $stKey) {
+                                        continue;
+                                    }
+                                ?>
+                                    <form
+                                        method="post"
+                                        action="<?= e(url('modules/queue/index.php')) ?>"
+                                        class="d-inline no-print"
+                                        <?= $stKey === 'no_show' ? 'data-confirm="Mark this patient visit as No-show?" data-confirm-variant="danger"' : '' ?>
+                                    >
+                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="action" value="queue_status">
+                                        <input type="hidden" name="appointment_id" value="<?= e((string) $q['id']) ?>">
+                                        <input type="hidden" name="new_status" value="<?= e($stKey) ?>">
+                                        <button type="submit" class="btn btn-<?= e($btn['cls']) ?> btn-sm mb-1">
+                                            <?= e($btn['label']) ?>
+                                        </button>
+                                    </form>
+                                <?php endforeach; ?>
+                                <?php if ($canFrontDesk && $q['status'] !== 'cancelled'): ?>
+                                    <?php if (!empty($q['active_invoice_id'])): ?>
+                                        <a href="<?= e(url('modules/billing/view.php?id=' . (int) $q['active_invoice_id'])) ?>" class="btn btn-outline-secondary btn-sm mb-1 no-print" title="View Invoice">
+                                            <i class="bi bi-receipt"></i>
+                                        </a>
+                                    <?php else: ?>
+                                        <a href="<?= e(url('modules/billing/create.php?appointment_id=' . (int) $q['id'])) ?>" class="btn btn-outline-success btn-sm mb-1 no-print" title="Bill Visit">
+                                            <i class="bi bi-receipt-cutoff"></i>
+                                        </a>
+                                    <?php endif; ?>
+                                <?php endif; ?>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                <?php endif; ?>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<?php require_once __DIR__ . '/../../includes/footer.php'; ?>

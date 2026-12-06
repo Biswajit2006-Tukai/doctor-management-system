@@ -1,0 +1,7 @@
+/config/config.local.php
+/logs/*
+!/logs/.htaccess
+.env
+*.log
+/vendor/
+/node_modules/
