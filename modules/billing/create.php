@@ -260,8 +260,8 @@ require_once __DIR__ . '/../../includes/sidebar.php';
 
 <script>
 document.addEventListener('DOMContentLoaded', () => {
-    const currency = <?= json_encode(APP_CURRENCY_SYMBOL) ?>;
-    const doctorFees = <?= json_encode($doctorFeeMap) ?>;
+    const currency = <?= json_encode(APP_CURRENCY_SYMBOL, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+    const doctorFees = <?= json_encode($doctorFeeMap, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     const itemsBody = document.getElementById('invoiceItemsBody');
     const patientSel = document.getElementById('inv_patient_id');
     const doctorSel = document.getElementById('inv_doctor_id');

@@ -167,7 +167,7 @@ function build_prescription_pdf(array $rx, array $items): string
     $drawText(
         $marginL + 12.0,
         $y - 31.0,
-        'Age/Gender: ' . $ageTxt . ' / ' . ucfirst((string) ($rx['gender'] ?? '-')) . '   |   Blood: ' . ($rx['blood_group'] ?: '-') . '   |   Phone: ' . ($rx['patient_phone'] ?? '-'),
+        'Age/Gender: ' . $ageTxt . ' / ' . ucfirst((string) ($rx['gender'] ?? '-')) . '   |   Blood: ' . (!empty($rx['blood_group']) ? $rx['blood_group'] : '-') . '   |   Phone: ' . ($rx['patient_phone'] ?? '-'),
         'F1',
         9.0,
         '0.28 0.35 0.45'
@@ -282,7 +282,7 @@ function build_prescription_pdf(array $rx, array $items): string
     // Doctor Signature Block
     $ensureSpace(85.0);
     $sigY = max(92.0, $y - 10.0);
-    $sigName = trim((string) ($rx['doctor_signature'] ?: ($rx['doctor_name'] ?? '')));
+    $sigName = trim((string) (!empty($rx['doctor_signature']) ? $rx['doctor_signature'] : ($rx['doctor_name'] ?? '')));
     $drawLine($marginL + 310.0, $sigY - 26.0, $marginL + $contentW, $sigY - 26.0, '0.45 0.55 0.65', 0.8);
     $drawText($marginL + 310.0, $sigY - 18.0, $sigName, 'F3', 11.5, '0.06 0.30 0.51');
     $drawText($marginL + 310.0, $sigY - 38.0, (string) ($rx['doctor_name'] ?? ''), 'F2', 9.0);

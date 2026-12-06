@@ -352,9 +352,10 @@ require_once __DIR__ . '/../../includes/sidebar.php';
 
     <script>
     document.addEventListener('DOMContentLoaded', () => {
-        const consultationsByPatient = <?= json_encode($consultationsByPatient) ?>;
-        const initialConsultId = <?= json_encode((int) $formState['consultation_id']) ?>;
-        const foodOptions = <?= json_encode($foodOptions) ?>;
+        const consultationsByPatient = <?= json_encode($consultationsByPatient, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+        const initialConsultId = <?= json_encode((int) $formState['consultation_id'], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+        const foodOptions = <?= json_encode($foodOptions, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+        const defaultDoctorName = <?= json_encode((string) $doctorProfile['full_name'], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
 
         const patientSelect = document.getElementById('rx_patient_id');
         const consultSelect = document.getElementById('rx_consultation_id');
@@ -420,7 +421,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
 
         if (sigInput && sigPreview) {
             sigInput.addEventListener('input', () => {
-                sigPreview.textContent = sigInput.value.trim() || '<?= e($doctorProfile['full_name']) ?>';
+                sigPreview.textContent = sigInput.value.trim() || defaultDoctorName;
             });
         }
 

@@ -352,10 +352,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const chart = new Chart(canvas, {
         type: 'line',
         data: {
-            labels: <?= json_encode($trendLabels) ?>,
+            labels: <?= json_encode($trendLabels, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
             datasets: [{
                 label: 'Visits',
-                data: <?= json_encode($trendCounts) ?>,
+                data: <?= json_encode($trendCounts, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
                 borderColor: '#0284c7',
                 backgroundColor: 'rgba(56, 189, 248, 0.20)',
                 fill: true,

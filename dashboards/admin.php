@@ -408,17 +408,17 @@ document.addEventListener('DOMContentLoaded', () => {
         visitsChart = new Chart(visitsCanvas, {
             type: 'bar',
             data: {
-                labels: <?= json_encode($trendLabels) ?>,
+                labels: <?= json_encode($trendLabels, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
                 datasets: [
                     {
                         label: 'Scheduled Appointments',
-                        data: <?= json_encode($trendBooked) ?>,
+                        data: <?= json_encode($trendBooked, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
                         backgroundColor: '#0f4c81',
                         borderRadius: 6
                     },
                     {
                         label: 'Walk-Ins',
-                        data: <?= json_encode($trendWalkIns) ?>,
+                        data: <?= json_encode($trendWalkIns, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
                         backgroundColor: '#38bdf8',
                         borderRadius: 6
                     }
@@ -443,10 +443,10 @@ document.addEventListener('DOMContentLoaded', () => {
         revChart = new Chart(revCanvas, {
             type: 'line',
             data: {
-                labels: <?= json_encode($trendLabels) ?>,
+                labels: <?= json_encode($trendLabels, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
                 datasets: [{
                     label: 'Collected (<?= e(APP_CURRENCY_SYMBOL) ?>)',
-                    data: <?= json_encode($revTrend) ?>,
+                    data: <?= json_encode($revTrend, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
                     borderColor: '#0284c7',
                     backgroundColor: 'rgba(56, 189, 248, 0.20)',
                     fill: true,
@@ -474,9 +474,9 @@ document.addEventListener('DOMContentLoaded', () => {
         statusChart = new Chart(statusCanvas, {
             type: 'doughnut',
             data: {
-                labels: <?= json_encode(array_map(static fn(string $s): string => appointment_status_meta($s)['label'], array_keys($todayStatuses))) ?>,
+                labels: <?= json_encode(array_map(static fn(string $s): string => appointment_status_meta($s)['label'], array_keys($todayStatuses)), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
                 datasets: [{
-                    data: <?= json_encode(array_values($todayStatuses)) ?>,
+                    data: <?= json_encode(array_values($todayStatuses), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
                     backgroundColor: ['#0f4c81', '#38bdf8', '#f59e0b', '#10b981', '#ef4444', '#64748b'],
                     borderWidth: 0
                 }]

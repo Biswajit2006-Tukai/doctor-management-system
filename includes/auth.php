@@ -143,20 +143,29 @@ function require_role(array $allowedRoles): array
 }
 
 /**
- * Checks whether login attempts for identifier+IP exceed configured threshold.
+ * Checks whether failed login attempts exceed per-account (5) or shared-IP spray (20) thresholds.
  */
 function is_login_rate_limited(string $identifier, string $ip): bool
 {
     try {
         $pdo  = get_db();
         $stmt = $pdo->prepare(
-            'SELECT COUNT(*) FROM login_attempts
+            'SELECT
+                SUM(CASE WHEN identifier = ? THEN 1 ELSE 0 END) AS id_failures,
+                SUM(CASE WHEN ip_address = ? THEN 1 ELSE 0 END) AS ip_failures
+             FROM login_attempts
              WHERE (identifier = ? OR ip_address = ?)
                AND success = 0
                AND attempted_at >= (NOW() - INTERVAL ? MINUTE)'
         );
-        $stmt->execute([$identifier, $ip, LOGIN_LOCKOUT_MINUTES]);
-        return ((int) $stmt->fetchColumn()) >= LOGIN_MAX_ATTEMPTS;
+        $stmt->execute([$identifier, $ip, $identifier, $ip, LOGIN_LOCKOUT_MINUTES]);
+        $row = $stmt->fetch();
+        if (!$row) {
+            return false;
+        }
+
+        return ((int) $row['id_failures']) >= LOGIN_MAX_ATTEMPTS
+            || ((int) $row['ip_failures']) >= (LOGIN_MAX_ATTEMPTS * 4);
     } catch (Throwable $e) {
         return false;
     }

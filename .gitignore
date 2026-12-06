@@ -3,5 +3,12 @@
 !/logs/.htaccess
 .env
 *.log
+*.sql
+!/database/schema.sql
+*.bak
+*.dump
+*.cnf
+.DS_Store
+Thumbs.db
 /vendor/
 /node_modules/

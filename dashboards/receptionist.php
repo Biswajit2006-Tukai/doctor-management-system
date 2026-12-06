@@ -303,17 +303,17 @@ document.addEventListener('DOMContentLoaded', () => {
     const chart = new Chart(canvas, {
         type: 'bar',
         data: {
-            labels: <?= json_encode(array_column($doctorLoad, 'doctor_name')) ?>,
+            labels: <?= json_encode(array_column($doctorLoad, 'doctor_name'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
             datasets: [
                 {
                     label: 'Total Today',
-                    data: <?= json_encode(array_map('intval', array_column($doctorLoad, 'total_today'))) ?>,
+                    data: <?= json_encode(array_map('intval', array_column($doctorLoad, 'total_today')), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
                     backgroundColor: '#0f4c81',
                     borderRadius: 5
                 },
                 {
                     label: 'Waiting',
-                    data: <?= json_encode(array_map('intval', array_column($doctorLoad, 'waiting_cnt'))) ?>,
+                    data: <?= json_encode(array_map('intval', array_column($doctorLoad, 'waiting_cnt')), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
                     backgroundColor: '#38bdf8',
                     borderRadius: 5
                 }

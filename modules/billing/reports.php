@@ -104,7 +104,7 @@ if (isset($_GET['export']) && $_GET['export'] === 'csv') {
         fputcsv($out, ['Doctor', 'Specialization', 'Invoices', 'Billed Total', 'Collected Total', 'Outstanding Balance']);
         $stmt = $pdo->prepare(
             "SELECT u.full_name AS doctor_name, d.specialization,
-                    COUNT(i.id) AS invoice_count,
+                    COUNT(CASE WHEN i.payment_status != 'void' THEN 1 END) AS invoice_count,
                     COALESCE(SUM(CASE WHEN i.payment_status != 'void' THEN i.total_amount ELSE 0 END), 0) AS billed_total,
                     COALESCE(SUM(CASE WHEN i.payment_status != 'void' THEN i.paid_amount ELSE 0 END), 0) AS collected_total,
                     COALESCE(SUM(CASE WHEN i.payment_status IN ('unpaid','partial') THEN (i.total_amount - i.paid_amount) ELSE 0 END), 0) AS pending_total
@@ -409,10 +409,10 @@ document.addEventListener('DOMContentLoaded', () => {
         new Chart(dailyCanvas, {
             type: 'bar',
             data: {
-                labels: <?= json_encode(array_column($dailyRows, 'pay_date')) ?>,
+                labels: <?= json_encode(array_column($dailyRows, 'pay_date'), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
                 datasets: [{
                     label: 'Collected (<?= e(APP_CURRENCY_SYMBOL) ?>)',
-                    data: <?= json_encode(array_map('floatval', array_column($dailyRows, 'collected'))) ?>,
+                    data: <?= json_encode(array_map('floatval', array_column($dailyRows, 'collected')), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
                     backgroundColor: '#38bdf8',
                     borderColor: '#0284c7',
                     borderWidth: 1,
@@ -438,9 +438,9 @@ document.addEventListener('DOMContentLoaded', () => {
         new Chart(methodCanvas, {
             type: 'doughnut',
             data: {
-                labels: <?= json_encode(array_map(static fn(array $r): string => payment_method_label($r['payment_method']), $methodRows)) ?>,
+                labels: <?= json_encode(array_map(static fn(array $r): string => payment_method_label($r['payment_method']), $methodRows), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
                 datasets: [{
-                    data: <?= json_encode(array_map('floatval', array_column($methodRows, 'collected'))) ?>,
+                    data: <?= json_encode(array_map('floatval', array_column($methodRows, 'collected')), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
                     backgroundColor: ['#0f4c81', '#38bdf8', '#0284c7', '#10b981', '#f59e0b', '#64748b'],
                     borderWidth: 0
                 }]

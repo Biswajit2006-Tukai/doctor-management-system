@@ -151,6 +151,18 @@ function create_invoice(PDO $pdo, array $data, int $actorUserId): array
         }
     }
 
+    if ($consultationId !== null) {
+        $conChk = $pdo->prepare('SELECT id, patient_id FROM consultations WHERE id = ? LIMIT 1');
+        $conChk->execute([$consultationId]);
+        $conRow = $conChk->fetch();
+        if (!$conRow) {
+            return ['ok' => false, 'error' => 'Linked consultation record does not exist.'];
+        }
+        if ((int) $conRow['patient_id'] !== $patientId) {
+            return ['ok' => false, 'error' => 'Linked consultation does not belong to the chosen patient.'];
+        }
+    }
+
     if (!is_numeric($discountRaw) || (float) $discountRaw < 0) {
         return ['ok' => false, 'error' => 'Discount amount must be a valid non-negative number.'];
     }
@@ -214,8 +226,11 @@ function create_invoice(PDO $pdo, array $data, int $actorUserId): array
     }
 
     // Optional initial payment validation
-    $initialPayRaw    = trim((string) ($data['initial_payment_amount'] ?? '0'));
-    $initialPayAmount = is_numeric($initialPayRaw) ? round((float) $initialPayRaw, 2) : 0.0;
+    $initialPayRaw = trim((string) ($data['initial_payment_amount'] ?? '0'));
+    if ($initialPayRaw !== '' && !is_numeric($initialPayRaw)) {
+        return ['ok' => false, 'error' => 'Initial payment amount must be a valid numeric value.'];
+    }
+    $initialPayAmount = $initialPayRaw !== '' ? round((float) $initialPayRaw, 2) : 0.0;
     $payMethod        = trim((string) ($data['payment_method'] ?? 'cash'));
     $upiRef           = trim((string) ($data['upi_reference'] ?? ''));
     $idempotencyKey   = trim((string) ($data['idempotency_key'] ?? ''));

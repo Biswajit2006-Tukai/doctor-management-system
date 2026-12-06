@@ -206,14 +206,6 @@ require_once __DIR__ . '/../../includes/sidebar.php';
             <?php endif; ?>
         </div>
 
-        <?php if ($isDoctorUser && $ownDoctorId > 0): ?>
-            <a href="<?= e(url('modules/consultations/form.php?patient_id=' . (int) $patient['id'])) ?>" class="btn btn-primary btn-sm">
-                <i class="bi bi-clipboard2-pulse me-1"></i>Start Consultation
-            </a>
-            <a href="<?= e(url('modules/prescriptions/create.php?patient_id=' . (int) $patient['id'])) ?>" class="btn btn-outline-primary btn-sm">
-                <i class="bi bi-capsule me-1"></i>New Prescription
-            </a>
-        <?php endif; ?>
         <?php if ($canManage): ?>
             <div class="card-clean p-4 mt-4">
                 <div class="d-flex justify-content-between align-items-center mb-3">

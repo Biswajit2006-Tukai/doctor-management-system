@@ -91,6 +91,25 @@ if (is_post()) {
         $schedId = (int) ($_POST['schedule_id'] ?? 0);
         $newVal  = (int) ($_POST['is_active'] ?? 0) === 1 ? 1 : 0;
 
+        if ($newVal === 1) {
+            $curStmt = $pdo->prepare('SELECT day_of_week, start_time, end_time FROM doctor_schedules WHERE id = ? AND doctor_id = ? LIMIT 1');
+            $curStmt->execute([$schedId, $postDocId]);
+            $curRow = $curStmt->fetch();
+            if ($curRow) {
+                $overlap = $pdo->prepare(
+                    'SELECT id FROM doctor_schedules
+                     WHERE doctor_id = ? AND day_of_week = ? AND is_active = 1 AND id != ?
+                       AND start_time < ? AND end_time > ?
+                     LIMIT 1'
+                );
+                $overlap->execute([$postDocId, (int) $curRow['day_of_week'], $schedId, $curRow['end_time'], $curRow['start_time']]);
+                if ($overlap->fetchColumn()) {
+                    set_flash('danger', 'Cannot activate: this window overlaps an existing active schedule on ' . weekday_name((int) $curRow['day_of_week']) . '.');
+                    redirect('modules/doctors/schedules.php?doctor_id=' . $postDocId);
+                }
+            }
+        }
+
         $upd = $pdo->prepare('UPDATE doctor_schedules SET is_active = ? WHERE id = ? AND doctor_id = ?');
         $upd->execute([$newVal, $schedId, $postDocId]);
         log_audit((int) $currentUser['id'], 'doctor_schedule_toggled', 'doctor_schedule', $schedId, 'Active=' . $newVal);

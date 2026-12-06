@@ -10,13 +10,20 @@ if (!defined('APP_BOOTSTRAPPED')) {
     define('APP_BOOTSTRAPPED', true);
 }
 
-define('APP_ROOT', dirname(__DIR__));
-define('LOGS_DIR', APP_ROOT . '/logs');
-define('APP_NAME', 'MedCore Practice');
-define('APP_SUBTITLE', 'Doctor Practice Management System');
-define('APP_VERSION', '3.0.0');
-if (!defined('APP_CURRENCY_SYMBOL')) {
-    define('APP_CURRENCY_SYMBOL', '₹');
+if (!defined('APP_ROOT')) {
+    define('APP_ROOT', dirname(__DIR__));
+}
+if (!defined('LOGS_DIR')) {
+    define('LOGS_DIR', APP_ROOT . '/logs');
+}
+if (!defined('APP_NAME')) {
+    define('APP_NAME', 'MedCore Practice');
+}
+if (!defined('APP_SUBTITLE')) {
+    define('APP_SUBTITLE', 'Doctor Practice Management System');
+}
+if (!defined('APP_VERSION')) {
+    define('APP_VERSION', '3.0.0');
 }
 
 // Load local overrides if present (never overwrite existing config.local.php automatically)
@@ -25,18 +32,21 @@ if (is_file($localConfigFile) && is_readable($localConfigFile)) {
     require_once $localConfigFile;
 }
 
-// Application environment
+// Application environment & currency defaults
 if (!defined('APP_ENV')) {
     define('APP_ENV', 'development');
 }
 if (!defined('APP_TIMEZONE')) {
     define('APP_TIMEZONE', 'UTC');
 }
+if (!defined('APP_CURRENCY_SYMBOL')) {
+    define('APP_CURRENCY_SYMBOL', '₹');
+}
 date_default_timezone_set(APP_TIMEZONE);
 
 if (APP_ENV === 'production') {
     ini_set('display_errors', '0');
-    error_reporting(E_ALL & ~E_DEPRECATED & ~E_STRICT);
+    error_reporting(E_ALL & ~E_DEPRECATED);
 } else {
     ini_set('display_errors', '1');
     error_reporting(E_ALL);
@@ -63,16 +73,32 @@ if (!defined('DB_CHARSET')) {
 }
 
 // Security & session settings
-define('SESSION_COOKIE_NAME', 'dpms_session');
-define('SESSION_IDLE_TIMEOUT', 1800);        // 30 minutes
-define('SESSION_REGENERATE_INTERVAL', 300);  // 5 minutes
-define('LOGIN_MAX_ATTEMPTS', 5);
-define('LOGIN_LOCKOUT_MINUTES', 15);
+if (!defined('SESSION_COOKIE_NAME')) {
+    define('SESSION_COOKIE_NAME', 'dpms_session');
+}
+if (!defined('SESSION_IDLE_TIMEOUT')) {
+    define('SESSION_IDLE_TIMEOUT', 1800);        // 30 minutes
+}
+if (!defined('SESSION_REGENERATE_INTERVAL')) {
+    define('SESSION_REGENERATE_INTERVAL', 300);  // 5 minutes
+}
+if (!defined('LOGIN_MAX_ATTEMPTS')) {
+    define('LOGIN_MAX_ATTEMPTS', 5);
+}
+if (!defined('LOGIN_LOCKOUT_MINUTES')) {
+    define('LOGIN_LOCKOUT_MINUTES', 15);
+}
 
 // Canonical role slugs (matched against roles.slug)
-define('ROLE_ADMIN', 'system_admin');
-define('ROLE_DOCTOR', 'doctor');
-define('ROLE_RECEPTIONIST', 'receptionist');
+if (!defined('ROLE_ADMIN')) {
+    define('ROLE_ADMIN', 'system_admin');
+}
+if (!defined('ROLE_DOCTOR')) {
+    define('ROLE_DOCTOR', 'doctor');
+}
+if (!defined('ROLE_RECEPTIONIST')) {
+    define('ROLE_RECEPTIONIST', 'receptionist');
+}
 
 // Compute BASE_URL dynamically so app works in /doctor-management-system, Apache aliases, or root docroot
 if (!defined('BASE_URL')) {
