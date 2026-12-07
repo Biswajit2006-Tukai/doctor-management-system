@@ -281,17 +281,43 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                                 </span>
                             </td>
                             <td class="text-end text-nowrap">
-                                <a href="<?= e(url('modules/prescriptions/view.php?id=' . (int) $rx['id'])) ?>" class="btn btn-outline-secondary btn-sm" title="View &amp; Print">
-                                    <i class="bi bi-printer"></i>
-                                </a>
-                                <a href="<?= e(url('modules/prescriptions/pdf.php?id=' . (int) $rx['id'])) ?>" class="btn btn-outline-danger btn-sm" title="Download PDF">
-                                    <i class="bi bi-file-earmark-pdf"></i>
-                                </a>
-                                <?php if ($isDoctorUser && $lockMeta['editable']): ?>
-                                    <a href="<?= e(url('modules/prescriptions/create.php?id=' . (int) $rx['id'])) ?>" class="btn btn-outline-primary btn-sm" title="Edit Today's Prescription">
-                                        <i class="bi bi-pencil-square"></i>
-                                    </a>
-                                <?php endif; ?>
+                                <?php
+                                $rxId    = (int) $rx['id'];
+                                $rxItems = [
+                                    [
+                                        'type'       => 'link',
+                                        'label'      => 'View & Print',
+                                        'href'       => url('modules/prescriptions/view.php?id=' . $rxId),
+                                        'icon'       => 'bi-printer',
+                                        'icon_class' => 'text-secondary',
+                                    ],
+                                    [
+                                        'type'       => 'link',
+                                        'label'      => 'Download PDF',
+                                        'href'       => url('modules/prescriptions/pdf.php?id=' . $rxId),
+                                        'icon'       => 'bi-file-earmark-pdf',
+                                        'icon_class' => 'text-danger',
+                                    ],
+                                ];
+                                if ($isDoctorUser && $lockMeta['editable']) {
+                                    $rxItems[] = ['type' => 'divider'];
+                                    $rxItems[] = [
+                                        'type'       => 'link',
+                                        'label'      => 'Edit Prescription',
+                                        'href'       => url('modules/prescriptions/create.php?id=' . $rxId),
+                                        'icon'       => 'bi-pencil-square',
+                                        'icon_class' => 'text-primary',
+                                        'badge'      => ['text' => 'Today', 'class' => 'bg-status-editable'],
+                                    ];
+                                }
+                                echo render_table_actions_dropdown([
+                                    'id'              => 'rxActionsBtn' . $rxId,
+                                    'aria_label'      => 'View all actions for ' . $rx['prescription_number'],
+                                    'header_title'    => $rx['prescription_number'],
+                                    'header_subtitle' => $rx['first_name'] . ' ' . $rx['last_name'],
+                                    'items'           => $rxItems,
+                                ]);
+                                ?>
                             </td>
                         </tr>
                     <?php endforeach; ?>

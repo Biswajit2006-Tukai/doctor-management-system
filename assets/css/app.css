@@ -1130,6 +1130,10 @@ body.sidebar-collapsed .app-content-area {
     display: flex;
     align-items: center;
     gap: 0.6rem;
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: 0;
     padding: 0.48rem 0.65rem;
     border-radius: 0.5rem;
     font-size: 0.83rem;

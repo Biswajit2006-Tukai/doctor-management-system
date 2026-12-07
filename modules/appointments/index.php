@@ -382,40 +382,88 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                                     </td>
                                     <td><span class="badge bg-<?= e($meta['badge']) ?>"><?= e($meta['label']) ?></span></td>
                                     <td class="text-end text-nowrap">
-                                        <form method="post" action="<?= e(url('modules/appointments/index.php')) ?>" class="d-inline-flex gap-1 align-items-center">
-                                            <?= csrf_field() ?>
-                                            <input type="hidden" name="action" value="update_status">
-                                            <input type="hidden" name="appointment_id" value="<?= e((string) $a['id']) ?>">
-                                            <select name="new_status" class="form-select form-select-sm" style="width: auto;">
-                                                <?php
-                                                $statusChoices = $isDoctorUser
-                                                    ? ['in_consultation', 'completed', 'no_show']
-                                                    : ['scheduled', 'confirmed', 'arrived', 'completed', 'cancelled', 'no_show'];
-                                                foreach ($statusChoices as $opt):
-                                                ?>
-                                                    <option value="<?= e($opt) ?>" <?= $a['status'] === $opt ? 'selected' : '' ?>>
-                                                        <?= e(appointment_status_meta($opt)['label']) ?>
-                                                    </option>
-                                                <?php endforeach; ?>
-                                            </select>
-                                            <button type="submit" class="btn btn-outline-primary btn-sm">Apply</button>
-                                        </form>
-                                        <?php if ($isDoctorUser && $a['status'] !== 'cancelled'): ?>
-                                            <a href="<?= e(url('modules/consultations/form.php?appointment_id=' . (int) $a['id'])) ?>" class="btn btn-primary btn-sm ms-1" title="<?= !empty($a['existing_consultation_id']) ? 'Open Consultation' : 'Start Consultation' ?>">
-                                                <i class="bi bi-clipboard2-pulse"></i>
-                                            </a>
-                                        <?php endif; ?>
-                                        <?php if ($canBook && $a['status'] !== 'cancelled'): ?>
-                                            <?php if (!empty($a['active_invoice_id'])): ?>
-                                                <a href="<?= e(url('modules/billing/view.php?id=' . (int) $a['active_invoice_id'])) ?>" class="btn btn-outline-secondary btn-sm ms-1" title="View Invoice <?= e($a['active_invoice_number']) ?>">
-                                                    <i class="bi bi-receipt"></i>
-                                                </a>
-                                            <?php else: ?>
-                                                <a href="<?= e(url('modules/billing/create.php?appointment_id=' . (int) $a['id'])) ?>" class="btn btn-outline-success btn-sm ms-1" title="Create Invoice">
-                                                    <i class="bi bi-receipt-cutoff"></i>
-                                                </a>
-                                            <?php endif; ?>
-                                        <?php endif; ?>
+                                        <?php
+                                        $apptId      = (int) $a['id'];
+                                        $apptItems   = [];
+                                        $statusIcons = [
+                                            'scheduled'       => ['icon' => 'bi-calendar', 'cls' => 'text-secondary'],
+                                            'confirmed'       => ['icon' => 'bi-check-circle', 'cls' => 'text-primary'],
+                                            'arrived'         => ['icon' => 'bi-person-check', 'cls' => 'text-info'],
+                                            'in_consultation' => ['icon' => 'bi-clipboard2-pulse', 'cls' => 'text-primary'],
+                                            'completed'       => ['icon' => 'bi-check2-all', 'cls' => 'text-success'],
+                                            'cancelled'       => ['icon' => 'bi-x-circle', 'cls' => 'text-secondary'],
+                                            'no_show'         => ['icon' => 'bi-person-x', 'cls' => 'text-danger'],
+                                        ];
+
+                                        if ($isDoctorUser && $a['status'] !== 'cancelled') {
+                                            $apptItems[] = [
+                                                'type'       => 'link',
+                                                'label'      => !empty($a['existing_consultation_id']) ? 'Open Consultation' : 'Start Consultation',
+                                                'href'       => url('modules/consultations/form.php?appointment_id=' . $apptId),
+                                                'icon'       => 'bi-clipboard2-pulse',
+                                                'icon_class' => 'text-primary',
+                                            ];
+                                        }
+
+                                        if ($canBook && $a['status'] !== 'cancelled') {
+                                            if (!empty($a['active_invoice_id'])) {
+                                                $apptItems[] = [
+                                                    'type'       => 'link',
+                                                    'label'      => 'View Invoice',
+                                                    'href'       => url('modules/billing/view.php?id=' . (int) $a['active_invoice_id']),
+                                                    'icon'       => 'bi-receipt',
+                                                    'icon_class' => 'text-secondary',
+                                                    'badge'      => !empty($a['active_invoice_number']) ? ['text' => $a['active_invoice_number'], 'class' => 'badge-neutral'] : null,
+                                                ];
+                                            } else {
+                                                $apptItems[] = [
+                                                    'type'       => 'link',
+                                                    'label'      => 'Create Invoice',
+                                                    'href'       => url('modules/billing/create.php?appointment_id=' . $apptId),
+                                                    'icon'       => 'bi-receipt-cutoff',
+                                                    'icon_class' => 'text-success',
+                                                ];
+                                            }
+                                        }
+
+                                        $statusChoices = $isDoctorUser
+                                            ? ['in_consultation', 'completed', 'no_show']
+                                            : ['scheduled', 'confirmed', 'arrived', 'completed', 'cancelled', 'no_show'];
+                                        $hasStatusSection = false;
+                                        foreach ($statusChoices as $opt) {
+                                            if ($a['status'] === $opt) {
+                                                continue;
+                                            }
+                                            if (!$hasStatusSection) {
+                                                if (!empty($apptItems)) {
+                                                    $apptItems[] = ['type' => 'divider'];
+                                                }
+                                                $apptItems[]      = ['type' => 'section', 'label' => 'Update Status'];
+                                                $hasStatusSection = true;
+                                            }
+                                            $sIcon       = $statusIcons[$opt] ?? ['icon' => 'bi-arrow-right-circle', 'cls' => 'text-secondary'];
+                                            $apptItems[] = [
+                                                'type'       => 'post',
+                                                'label'      => 'Mark ' . appointment_status_meta($opt)['label'],
+                                                'action_url' => url('modules/appointments/index.php'),
+                                                'icon'       => $sIcon['icon'],
+                                                'icon_class' => $sIcon['cls'],
+                                                'fields'     => [
+                                                    'action'         => 'update_status',
+                                                    'appointment_id' => (string) $apptId,
+                                                    'new_status'     => $opt,
+                                                ],
+                                            ];
+                                        }
+
+                                        echo render_table_actions_dropdown([
+                                            'id'              => 'apptActionsBtn' . $apptId,
+                                            'aria_label'      => 'View all actions for ' . $a['appointment_number'],
+                                            'header_title'    => $a['appointment_number'],
+                                            'header_subtitle' => $a['first_name'] . ' ' . $a['last_name'],
+                                            'items'           => $apptItems,
+                                        ]);
+                                        ?>
                                     </td>
                                 </tr>
                             <?php endforeach; ?>

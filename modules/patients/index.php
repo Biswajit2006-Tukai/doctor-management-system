@@ -454,106 +454,43 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                                     </td>
                                     <td><span class="badge badge-neutral"><?= e((string) $p['visit_count']) ?></span></td>
                                     <td class="text-end text-nowrap">
-                                        <div class="dropdown d-inline-block patient-actions-dropdown">
-                                            <button
-                                                type="button"
-                                                class="btn btn-outline-primary btn-sm dropdown-toggle patient-actions-toggle"
-                                                id="<?= e($dropdownId) ?>"
-                                                data-bs-toggle="dropdown"
-                                                data-bs-popper-config='{"strategy":"fixed"}'
-                                                aria-expanded="false"
-                                                aria-label="View all actions for <?= e($p['first_name'] . ' ' . $p['last_name']) ?>"
-                                            >
-                                                <i class="bi bi-grid me-1" aria-hidden="true"></i>View All
-                                            </button>
-                                            <ul class="dropdown-menu dropdown-menu-end patient-actions-menu shadow-sm" aria-labelledby="<?= e($dropdownId) ?>">
-                                                <li class="dropdown-header patient-actions-header">
-                                                    <span class="fw-semibold d-block text-truncate"><?= e($p['first_name'] . ' ' . $p['last_name']) ?></span>
-                                                    <span class="font-monospace opacity-75" style="font-size: 0.7rem;"><?= e($p['patient_code']) ?></span>
-                                                </li>
-                                                <li><hr class="dropdown-divider my-1"></li>
-                                                <li>
-                                                    <a class="dropdown-item patient-action-item" href="<?= e(url('modules/patients/view.php?id=' . $pid)) ?>">
-                                                        <i class="bi bi-person-vcard text-info" aria-hidden="true"></i>
-                                                        <span>View Patient Profile</span>
-                                                    </a>
-                                                </li>
-                                                <li>
-                                                    <a class="dropdown-item patient-action-item" href="<?= e(url('modules/patients/view.php?id=' . $pid . '#visit-history')) ?>">
-                                                        <i class="bi bi-clock-history text-secondary" aria-hidden="true"></i>
-                                                        <span>Patient History</span>
-                                                    </a>
-                                                </li>
-                                                <?php if ($isDoctorUser && $ownDoctorId > 0): ?>
-                                                    <li><hr class="dropdown-divider my-1"></li>
-                                                    <li>
-                                                        <a class="dropdown-item patient-action-item" href="<?= e(url($consultCtx['href'])) ?>">
-                                                            <i class="bi bi-clipboard2-pulse text-primary" aria-hidden="true"></i>
-                                                            <span>Start Consultation</span>
-                                                            <?php if ($hasDraftCon): ?>
-                                                                <span class="badge bg-teal-soft ms-auto" style="font-size: 0.65rem;">In Progress</span>
-                                                            <?php elseif ($hasOpenAppt): ?>
-                                                                <span class="badge badge-status-arrived ms-auto" style="font-size: 0.65rem;">Active Visit</span>
-                                                            <?php endif; ?>
-                                                        </a>
-                                                    </li>
-                                                    <li>
-                                                        <a class="dropdown-item patient-action-item" href="<?= e(url('modules/consultations/index.php?patient_id=' . $pid)) ?>">
-                                                            <i class="bi bi-journal-medical text-primary" aria-hidden="true"></i>
-                                                            <span>Consultation History</span>
-                                                        </a>
-                                                    </li>
-                                                    <li>
-                                                        <a class="dropdown-item patient-action-item" href="<?= e(url('modules/prescriptions/create.php?patient_id=' . $pid)) ?>">
-                                                            <i class="bi bi-capsule text-success" aria-hidden="true"></i>
-                                                            <span>Write Prescription</span>
-                                                        </a>
-                                                    </li>
-                                                    <li>
-                                                        <a class="dropdown-item patient-action-item" href="<?= e(url('modules/prescriptions/index.php?patient_id=' . $pid)) ?>">
-                                                            <i class="bi bi-file-earmark-medical text-success" aria-hidden="true"></i>
-                                                            <span>View Prescriptions</span>
-                                                        </a>
-                                                    </li>
-                                                <?php endif; ?>
-                                                <?php if ($canManage): ?>
-                                                    <li><hr class="dropdown-divider my-1"></li>
-                                                    <li>
-                                                        <a class="dropdown-item patient-action-item" href="<?= e(url('modules/patients/index.php?edit=' . $pid)) ?>">
-                                                            <i class="bi bi-pencil-square text-primary" aria-hidden="true"></i>
-                                                            <span>Edit Patient</span>
-                                                        </a>
-                                                    </li>
-                                                    <li>
-                                                        <a class="dropdown-item patient-action-item" href="<?= e(url('modules/appointments/index.php?patient_id=' . $pid)) ?>">
-                                                            <i class="bi bi-calendar-plus text-success" aria-hidden="true"></i>
-                                                            <span>Book Appointment</span>
-                                                        </a>
-                                                    </li>
-                                                    <li>
-                                                        <a class="dropdown-item patient-action-item" href="<?= e(url('modules/billing/create.php?patient_id=' . $pid)) ?>">
-                                                            <i class="bi bi-receipt text-warning" aria-hidden="true"></i>
-                                                            <span>Create Invoice</span>
-                                                        </a>
-                                                    </li>
-                                                    <?php if ($currentUser['role_slug'] === ROLE_ADMIN): ?>
-                                                        <li><hr class="dropdown-divider my-1"></li>
-                                                        <li>
-                                                            <a class="dropdown-item patient-action-item" href="<?= e(url('modules/consultations/index.php?patient_id=' . $pid)) ?>">
-                                                                <i class="bi bi-journal-medical text-info" aria-hidden="true"></i>
-                                                                <span>Consultation History</span>
-                                                            </a>
-                                                        </li>
-                                                        <li>
-                                                            <a class="dropdown-item patient-action-item" href="<?= e(url('modules/prescriptions/index.php?patient_id=' . $pid)) ?>">
-                                                                <i class="bi bi-capsule text-success" aria-hidden="true"></i>
-                                                                <span>View Prescriptions</span>
-                                                            </a>
-                                                        </li>
-                                                    <?php endif; ?>
-                                                <?php endif; ?>
-                                            </ul>
-                                        </div>
+                                        <?php
+                                        $actionItems = [
+                                            ['type' => 'link', 'label' => 'View Patient Profile', 'href' => url('modules/patients/view.php?id=' . $pid), 'icon' => 'bi-person-vcard', 'icon_class' => 'text-info'],
+                                            ['type' => 'link', 'label' => 'Patient History', 'href' => url('modules/patients/view.php?id=' . $pid . '#visit-history'), 'icon' => 'bi-clock-history', 'icon_class' => 'text-secondary'],
+                                        ];
+                                        if ($isDoctorUser && $ownDoctorId > 0) {
+                                            $consultBadge = null;
+                                            if ($hasDraftCon) {
+                                                $consultBadge = ['text' => 'In Progress', 'class' => 'bg-teal-soft'];
+                                            } elseif ($hasOpenAppt) {
+                                                $consultBadge = ['text' => 'Active Visit', 'class' => 'badge-status-arrived'];
+                                            }
+                                            $actionItems[] = ['type' => 'divider'];
+                                            $actionItems[] = ['type' => 'link', 'label' => 'Start Consultation', 'href' => url($consultCtx['href']), 'icon' => 'bi-clipboard2-pulse', 'icon_class' => 'text-primary', 'badge' => $consultBadge];
+                                            $actionItems[] = ['type' => 'link', 'label' => 'Consultation History', 'href' => url('modules/consultations/index.php?patient_id=' . $pid), 'icon' => 'bi-journal-medical', 'icon_class' => 'text-primary'];
+                                            $actionItems[] = ['type' => 'link', 'label' => 'Write Prescription', 'href' => url('modules/prescriptions/create.php?patient_id=' . $pid), 'icon' => 'bi-capsule', 'icon_class' => 'text-success'];
+                                            $actionItems[] = ['type' => 'link', 'label' => 'View Prescriptions', 'href' => url('modules/prescriptions/index.php?patient_id=' . $pid), 'icon' => 'bi-file-earmark-medical', 'icon_class' => 'text-success'];
+                                        }
+                                        if ($canManage) {
+                                            $actionItems[] = ['type' => 'divider'];
+                                            $actionItems[] = ['type' => 'link', 'label' => 'Edit Patient', 'href' => url('modules/patients/index.php?edit=' . $pid), 'icon' => 'bi-pencil-square', 'icon_class' => 'text-primary'];
+                                            $actionItems[] = ['type' => 'link', 'label' => 'Book Appointment', 'href' => url('modules/appointments/index.php?patient_id=' . $pid), 'icon' => 'bi-calendar-plus', 'icon_class' => 'text-success'];
+                                            $actionItems[] = ['type' => 'link', 'label' => 'Create Invoice', 'href' => url('modules/billing/create.php?patient_id=' . $pid), 'icon' => 'bi-receipt', 'icon_class' => 'text-warning'];
+                                            if ($currentUser['role_slug'] === ROLE_ADMIN) {
+                                                $actionItems[] = ['type' => 'divider'];
+                                                $actionItems[] = ['type' => 'link', 'label' => 'Consultation History', 'href' => url('modules/consultations/index.php?patient_id=' . $pid), 'icon' => 'bi-journal-medical', 'icon_class' => 'text-info'];
+                                                $actionItems[] = ['type' => 'link', 'label' => 'View Prescriptions', 'href' => url('modules/prescriptions/index.php?patient_id=' . $pid), 'icon' => 'bi-capsule', 'icon_class' => 'text-success'];
+                                            }
+                                        }
+                                        echo render_table_actions_dropdown([
+                                            'id'              => $dropdownId,
+                                            'aria_label'      => 'View all actions for ' . $p['first_name'] . ' ' . $p['last_name'],
+                                            'header_title'    => $p['first_name'] . ' ' . $p['last_name'],
+                                            'header_subtitle' => $p['patient_code'],
+                                            'items'           => $actionItems,
+                                        ]);
+                                        ?>
                                     </td>
                                 </tr>
                             <?php endforeach; ?>

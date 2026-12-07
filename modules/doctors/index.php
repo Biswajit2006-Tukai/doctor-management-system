@@ -398,28 +398,49 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                                         <?php endif; ?>
                                     </td>
                                     <td class="text-end text-nowrap">
-                                        <a href="<?= e(url('modules/doctors/schedules.php?doctor_id=' . (int) $doc['id'])) ?>" class="btn btn-outline-info btn-sm" title="Weekly Schedule">
-                                            <i class="bi bi-calendar-week"></i>
-                                        </a>
-                                        <a href="<?= e(url('modules/doctors/index.php?edit=' . (int) $doc['id'])) ?>" class="btn btn-outline-primary btn-sm" title="Edit Profile">
-                                            <i class="bi bi-pencil"></i>
-                                        </a>
-                                        <form
-                                            method="post"
-                                            action="<?= e(url('modules/doctors/index.php')) ?>"
-                                            class="d-inline"
-                                            <?= (int) $doc['is_available'] === 1
-                                                ? 'data-confirm="Disable ' . e($doc['full_name']) . '\'s profile? New bookings and walk-ins will be blocked." data-confirm-variant="warning"'
-                                                : 'data-confirm="Enable ' . e($doc['full_name']) . '\'s profile for bookings and walk-ins?" data-confirm-variant="success"' ?>
-                                        >
-                                            <?= csrf_field() ?>
-                                            <input type="hidden" name="action" value="toggle_availability">
-                                            <input type="hidden" name="doctor_id" value="<?= e((string) $doc['id']) ?>">
-                                            <input type="hidden" name="is_available" value="<?= (int) $doc['is_available'] === 1 ? '0' : '1' ?>">
-                                            <button type="submit" class="btn btn-outline-<?= (int) $doc['is_available'] === 1 ? 'warning' : 'success' ?> btn-sm" title="<?= (int) $doc['is_available'] === 1 ? 'Disable Profile' : 'Enable Profile' ?>">
-                                                <i class="bi bi-<?= (int) $doc['is_available'] === 1 ? 'pause-circle' : 'play-circle' ?>"></i>
-                                            </button>
-                                        </form>
+                                        <?php
+                                        $docId     = (int) $doc['id'];
+                                        $isEnabled = ((int) $doc['is_available'] === 1);
+                                        echo render_table_actions_dropdown([
+                                            'id'              => 'doctorActionsBtn' . $docId,
+                                            'aria_label'      => 'View all actions for ' . $doc['full_name'],
+                                            'header_title'    => $doc['full_name'],
+                                            'header_subtitle' => $doc['specialization'],
+                                            'items'           => [
+                                                [
+                                                    'type'       => 'link',
+                                                    'label'      => 'Weekly Schedule',
+                                                    'href'       => url('modules/doctors/schedules.php?doctor_id=' . $docId),
+                                                    'icon'       => 'bi-calendar-week',
+                                                    'icon_class' => 'text-info',
+                                                ],
+                                                [
+                                                    'type'       => 'link',
+                                                    'label'      => 'Edit Profile',
+                                                    'href'       => url('modules/doctors/index.php?edit=' . $docId),
+                                                    'icon'       => 'bi-pencil-square',
+                                                    'icon_class' => 'text-primary',
+                                                ],
+                                                ['type' => 'divider'],
+                                                [
+                                                    'type'            => 'post',
+                                                    'label'           => $isEnabled ? 'Disable Profile' : 'Enable Profile',
+                                                    'action_url'      => url('modules/doctors/index.php'),
+                                                    'icon'            => $isEnabled ? 'bi-pause-circle' : 'bi-play-circle',
+                                                    'icon_class'      => $isEnabled ? 'text-warning' : 'text-success',
+                                                    'fields'          => [
+                                                        'action'       => 'toggle_availability',
+                                                        'doctor_id'    => (string) $docId,
+                                                        'is_available' => $isEnabled ? '0' : '1',
+                                                    ],
+                                                    'confirm'         => $isEnabled
+                                                        ? "Disable {$doc['full_name']}'s profile? New bookings and walk-ins will be blocked."
+                                                        : "Enable {$doc['full_name']}'s profile for bookings and walk-ins?",
+                                                    'confirm_variant' => $isEnabled ? 'warning' : 'success',
+                                                ],
+                                            ],
+                                        ]);
+                                        ?>
                                     </td>
                                 </tr>
                             <?php endforeach; ?>

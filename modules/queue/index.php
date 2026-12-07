@@ -260,56 +260,93 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                             </td>
                             <td><span class="badge bg-<?= e($meta['badge']) ?>"><?= e($meta['label']) ?></span></td>
                             <td class="text-end text-nowrap">
-                                <?php if ($isDoctorUser && $q['status'] !== 'cancelled'): ?>
-                                    <a href="<?= e(url('modules/consultations/form.php?appointment_id=' . (int) $q['id'])) ?>" class="btn btn-primary btn-sm mb-1 no-print">
-                                        <i class="bi bi-clipboard2-pulse me-1"></i><?= !empty($q['existing_consultation_id']) ? 'Open Consult' : 'Consult' ?>
-                                    </a>
-                                <?php endif; ?>
                                 <?php
+                                $queueId    = (int) $q['id'];
+                                $queueItemsMenu = [];
+
+                                if ($isDoctorUser && $q['status'] !== 'cancelled') {
+                                    $queueItemsMenu[] = [
+                                        'type'       => 'link',
+                                        'label'      => !empty($q['existing_consultation_id']) ? 'Open Consultation' : 'Start Consultation',
+                                        'href'       => url('modules/consultations/form.php?appointment_id=' . $queueId),
+                                        'icon'       => 'bi-clipboard2-pulse',
+                                        'icon_class' => 'text-primary',
+                                    ];
+                                }
+
+                                if ($canFrontDesk && $q['status'] !== 'cancelled') {
+                                    if (!empty($q['active_invoice_id'])) {
+                                        $queueItemsMenu[] = [
+                                            'type'       => 'link',
+                                            'label'      => 'View Invoice',
+                                            'href'       => url('modules/billing/view.php?id=' . (int) $q['active_invoice_id']),
+                                            'icon'       => 'bi-receipt',
+                                            'icon_class' => 'text-secondary',
+                                        ];
+                                    } else {
+                                        $queueItemsMenu[] = [
+                                            'type'       => 'link',
+                                            'label'      => 'Bill Visit',
+                                            'href'       => url('modules/billing/create.php?appointment_id=' . $queueId),
+                                            'icon'       => 'bi-receipt-cutoff',
+                                            'icon_class' => 'text-success',
+                                        ];
+                                    }
+                                }
+
                                 $buttons = $canFrontDesk
                                     ? [
-                                        'arrived'         => ['label' => 'Arrived', 'cls' => 'outline-info'],
-                                        'waiting'         => ['label' => 'Waiting', 'cls' => 'outline-warning'],
-                                        'in_consultation' => ['label' => 'In Consult', 'cls' => 'outline-primary'],
-                                        'completed'       => ['label' => 'Completed', 'cls' => 'outline-success'],
-                                        'no_show'         => ['label' => 'No-show', 'cls' => 'outline-danger'],
+                                        'arrived'         => ['label' => 'Mark Arrived', 'icon' => 'bi-person-check', 'cls' => 'text-info'],
+                                        'waiting'         => ['label' => 'Mark Waiting', 'icon' => 'bi-hourglass-split', 'cls' => 'text-warning'],
+                                        'in_consultation' => ['label' => 'Move to In Consult', 'icon' => 'bi-clipboard2-pulse', 'cls' => 'text-primary'],
+                                        'completed'       => ['label' => 'Mark Completed', 'icon' => 'bi-check2-circle', 'cls' => 'text-success'],
+                                        'no_show'         => ['label' => 'Mark No-show', 'icon' => 'bi-person-x', 'cls' => 'text-danger'],
                                     ]
                                     : [
-                                        'in_consultation' => ['label' => 'Start Consult', 'cls' => 'outline-primary'],
-                                        'completed'       => ['label' => 'Complete', 'cls' => 'outline-success'],
-                                        'no_show'         => ['label' => 'No-show', 'cls' => 'outline-danger'],
+                                        'in_consultation' => ['label' => 'Start Consult Status', 'icon' => 'bi-clipboard2-pulse', 'cls' => 'text-primary'],
+                                        'completed'       => ['label' => 'Mark Complete', 'icon' => 'bi-check2-circle', 'cls' => 'text-success'],
+                                        'no_show'         => ['label' => 'Mark No-show', 'icon' => 'bi-person-x', 'cls' => 'text-danger'],
                                     ];
-                                foreach ($buttons as $stKey => $btn):
+                                $addedStatusHeader = false;
+                                foreach ($buttons as $stKey => $btn) {
                                     if ($q['status'] === $stKey) {
                                         continue;
                                     }
+                                    if (!$addedStatusHeader) {
+                                        if (!empty($queueItemsMenu)) {
+                                            $queueItemsMenu[] = ['type' => 'divider'];
+                                        }
+                                        $queueItemsMenu[]  = ['type' => 'section', 'label' => 'Queue Status'];
+                                        $addedStatusHeader = true;
+                                    }
+                                    $itemDef = [
+                                        'type'       => 'post',
+                                        'label'      => $btn['label'],
+                                        'action_url' => url('modules/queue/index.php'),
+                                        'icon'       => $btn['icon'],
+                                        'icon_class' => $btn['cls'],
+                                        'fields'     => [
+                                            'action'         => 'queue_status',
+                                            'appointment_id' => (string) $queueId,
+                                            'new_status'     => $stKey,
+                                        ],
+                                    ];
+                                    if ($stKey === 'no_show') {
+                                        $itemDef['confirm']         = 'Mark this patient visit as No-show?';
+                                        $itemDef['confirm_variant'] = 'danger';
+                                        $itemDef['item_class']      = 'text-danger';
+                                    }
+                                    $queueItemsMenu[] = $itemDef;
+                                }
+
+                                echo render_table_actions_dropdown([
+                                    'id'              => 'queueActionsBtn' . $queueId,
+                                    'aria_label'      => 'View all actions for ' . $q['first_name'] . ' ' . $q['last_name'],
+                                    'header_title'    => $q['first_name'] . ' ' . $q['last_name'],
+                                    'header_subtitle' => !empty($q['token_code']) ? $q['token_code'] : $q['appointment_number'],
+                                    'items'           => $queueItemsMenu,
+                                ]);
                                 ?>
-                                    <form
-                                        method="post"
-                                        action="<?= e(url('modules/queue/index.php')) ?>"
-                                        class="d-inline no-print"
-                                        <?= $stKey === 'no_show' ? 'data-confirm="Mark this patient visit as No-show?" data-confirm-variant="danger"' : '' ?>
-                                    >
-                                        <?= csrf_field() ?>
-                                        <input type="hidden" name="action" value="queue_status">
-                                        <input type="hidden" name="appointment_id" value="<?= e((string) $q['id']) ?>">
-                                        <input type="hidden" name="new_status" value="<?= e($stKey) ?>">
-                                        <button type="submit" class="btn btn-<?= e($btn['cls']) ?> btn-sm mb-1">
-                                            <?= e($btn['label']) ?>
-                                        </button>
-                                    </form>
-                                <?php endforeach; ?>
-                                <?php if ($canFrontDesk && $q['status'] !== 'cancelled'): ?>
-                                    <?php if (!empty($q['active_invoice_id'])): ?>
-                                        <a href="<?= e(url('modules/billing/view.php?id=' . (int) $q['active_invoice_id'])) ?>" class="btn btn-outline-secondary btn-sm mb-1 no-print" title="View Invoice">
-                                            <i class="bi bi-receipt"></i>
-                                        </a>
-                                    <?php else: ?>
-                                        <a href="<?= e(url('modules/billing/create.php?appointment_id=' . (int) $q['id'])) ?>" class="btn btn-outline-success btn-sm mb-1 no-print" title="Bill Visit">
-                                            <i class="bi bi-receipt-cutoff"></i>
-                                        </a>
-                                    <?php endif; ?>
-                                <?php endif; ?>
                             </td>
                         </tr>
                     <?php endforeach; ?>

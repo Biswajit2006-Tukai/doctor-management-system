@@ -418,28 +418,65 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                                 <div class="text-muted" style="font-size: 0.74rem;"><?= e(date('h:i A', strtotime($c['created_at']))) ?></div>
                             </td>
                             <td class="text-end text-nowrap">
-                                <a href="<?= e(url('modules/consultations/view.php?id=' . (int) $c['id'])) ?>" class="btn btn-outline-secondary btn-sm" title="View Clinical Summary">
-                                    <i class="bi bi-eye"></i>
-                                </a>
+                                <?php $conId = (int) $c['id']; ?>
                                 <?php if ($isDoctorUser): ?>
-                                    <a href="<?= e(url('modules/consultations/form.php?id=' . (int) $c['id'])) ?>" class="btn btn-outline-primary btn-sm" title="Edit / Complete Consultation">
-                                        <i class="bi bi-pencil-square"></i>
+                                    <?php
+                                    $conItems = [
+                                        [
+                                            'type'       => 'link',
+                                            'label'      => 'View Clinical Summary',
+                                            'href'       => url('modules/consultations/view.php?id=' . $conId),
+                                            'icon'       => 'bi-eye',
+                                            'icon_class' => 'text-secondary',
+                                        ],
+                                        [
+                                            'type'       => 'link',
+                                            'label'      => 'Edit Consultation',
+                                            'href'       => url('modules/consultations/form.php?id=' . $conId),
+                                            'icon'       => 'bi-pencil-square',
+                                            'icon_class' => 'text-primary',
+                                        ],
+                                        ['type' => 'divider'],
+                                    ];
+                                    if (!empty($c['latest_rx_id'])) {
+                                        if (is_prescription_editable(['issued_at' => $c['latest_rx_issued_at']])) {
+                                            $conItems[] = [
+                                                'type'       => 'link',
+                                                'label'      => "Edit Today's Prescription",
+                                                'href'       => url('modules/prescriptions/create.php?id=' . (int) $c['latest_rx_id']),
+                                                'icon'       => 'bi-capsule',
+                                                'icon_class' => 'text-success',
+                                            ];
+                                        } else {
+                                            $conItems[] = [
+                                                'type'       => 'link',
+                                                'label'      => 'View Locked Prescription',
+                                                'href'       => url('modules/prescriptions/view.php?id=' . (int) $c['latest_rx_id']),
+                                                'icon'       => 'bi-lock',
+                                                'icon_class' => 'text-secondary',
+                                            ];
+                                        }
+                                    } else {
+                                        $conItems[] = [
+                                            'type'       => 'link',
+                                            'label'      => 'Write Prescription',
+                                            'href'       => url('modules/prescriptions/create.php?consultation_id=' . $conId),
+                                            'icon'       => 'bi-capsule',
+                                            'icon_class' => 'text-success',
+                                        ];
+                                    }
+                                    echo render_table_actions_dropdown([
+                                        'id'              => 'consultActionsBtn' . $conId,
+                                        'aria_label'      => 'View all actions for ' . ($c['consultation_number'] ?: ('CON-' . $conId)),
+                                        'header_title'    => $c['consultation_number'] ?: ('CON-' . $conId),
+                                        'header_subtitle' => $c['first_name'] . ' ' . $c['last_name'],
+                                        'items'           => $conItems,
+                                    ]);
+                                    ?>
+                                <?php else: ?>
+                                    <a href="<?= e(url('modules/consultations/view.php?id=' . $conId)) ?>" class="btn btn-outline-secondary btn-sm" title="View Clinical Summary">
+                                        <i class="bi bi-eye me-1"></i>View
                                     </a>
-                                    <?php if (!empty($c['latest_rx_id'])): ?>
-                                        <?php if (is_prescription_editable(['issued_at' => $c['latest_rx_issued_at']])): ?>
-                                            <a href="<?= e(url('modules/prescriptions/create.php?id=' . (int) $c['latest_rx_id'])) ?>" class="btn btn-outline-success btn-sm" title="Edit Today's Prescription">
-                                                <i class="bi bi-capsule"></i>
-                                            </a>
-                                        <?php else: ?>
-                                            <a href="<?= e(url('modules/prescriptions/view.php?id=' . (int) $c['latest_rx_id'])) ?>" class="btn btn-outline-secondary btn-sm" title="View Locked Prescription">
-                                                <i class="bi bi-lock"></i>
-                                            </a>
-                                        <?php endif; ?>
-                                    <?php else: ?>
-                                        <a href="<?= e(url('modules/prescriptions/create.php?consultation_id=' . (int) $c['id'])) ?>" class="btn btn-outline-success btn-sm" title="Write Prescription">
-                                            <i class="bi bi-capsule"></i>
-                                        </a>
-                                    <?php endif; ?>
                                 <?php endif; ?>
                             </td>
                         </tr>

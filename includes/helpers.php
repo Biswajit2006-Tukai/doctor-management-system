@@ -286,3 +286,112 @@ function csv_safe_cell(mixed $value): string
     }
     return $str;
 }
+
+/**
+ * Renders the standardized MedCore "View All" Bootstrap 5 dropdown action menu for table rows.
+ *
+ * @param array{
+ *   id: string,
+ *   aria_label: string,
+ *   header_title?: string,
+ *   header_subtitle?: string,
+ *   items: array<int, array<string, mixed>>
+ * } $config
+ */
+function render_table_actions_dropdown(array $config): string
+{
+    $btnId          = (string) ($config['id'] ?? 'rowActionsBtn');
+    $ariaLabel      = (string) ($config['aria_label'] ?? 'View all actions');
+    $headerTitle    = trim((string) ($config['header_title'] ?? ''));
+    $headerSubtitle = trim((string) ($config['header_subtitle'] ?? ''));
+    $rawItems       = $config['items'] ?? [];
+
+    // Normalize dividers so there are never leading, trailing, or consecutive dividers
+    $items = [];
+    foreach ($rawItems as $item) {
+        if (($item['type'] ?? '') === 'divider') {
+            if (!empty($items) && ($items[count($items) - 1]['type'] ?? '') !== 'divider') {
+                $items[] = $item;
+            }
+        } else {
+            $items[] = $item;
+        }
+    }
+    while (!empty($items) && ($items[count($items) - 1]['type'] ?? '') === 'divider') {
+        array_pop($items);
+    }
+
+    if (empty($items)) {
+        return '';
+    }
+
+    $html  = '<div class="dropdown d-inline-block patient-actions-dropdown no-print">';
+    $html .= '<button type="button" class="btn btn-outline-primary btn-sm dropdown-toggle patient-actions-toggle"'
+        . ' id="' . e($btnId) . '"'
+        . ' data-bs-toggle="dropdown"'
+        . ' data-bs-popper-config=\'{"strategy":"fixed"}\''
+        . ' aria-expanded="false"'
+        . ' aria-label="' . e($ariaLabel) . '">';
+    $html .= '<i class="bi bi-grid me-1" aria-hidden="true"></i>View All';
+    $html .= '</button>';
+    $html .= '<ul class="dropdown-menu dropdown-menu-end patient-actions-menu shadow-sm" aria-labelledby="' . e($btnId) . '">';
+
+    if ($headerTitle !== '') {
+        $html .= '<li class="dropdown-header patient-actions-header">';
+        $html .= '<span class="fw-semibold d-block text-truncate">' . e($headerTitle) . '</span>';
+        if ($headerSubtitle !== '') {
+            $html .= '<span class="font-monospace opacity-75" style="font-size: 0.7rem;">' . e($headerSubtitle) . '</span>';
+        }
+        $html .= '</li>';
+        $html .= '<li><hr class="dropdown-divider my-1"></li>';
+    }
+
+    foreach ($items as $item) {
+        $type = (string) ($item['type'] ?? 'link');
+        if ($type === 'divider') {
+            $html .= '<li><hr class="dropdown-divider my-1"></li>';
+            continue;
+        }
+
+        if ($type === 'section') {
+            $html .= '<li class="dropdown-header text-uppercase text-muted py-1 px-2" style="font-size: 0.66rem; letter-spacing: 0.05em;">' . e((string) ($item['label'] ?? '')) . '</li>';
+            continue;
+        }
+
+        $iconHtml = !empty($item['icon'])
+            ? '<i class="bi ' . e((string) $item['icon']) . (!empty($item['icon_class']) ? ' ' . e((string) $item['icon_class']) : '') . '" aria-hidden="true"></i>'
+            : '';
+        $labelHtml = '<span>' . e((string) ($item['label'] ?? '')) . '</span>';
+        $badgeHtml = '';
+        if (!empty($item['badge']['text'])) {
+            $badgeHtml = '<span class="badge ' . e((string) ($item['badge']['class'] ?? 'bg-teal-soft')) . ' ms-auto" style="font-size: 0.65rem;">' . e((string) $item['badge']['text']) . '</span>';
+        }
+
+        if ($type === 'post') {
+            $actionUrl = (string) ($item['action_url'] ?? '');
+            $confirm   = isset($item['confirm']) ? (string) $item['confirm'] : '';
+            $variant   = isset($item['confirm_variant']) ? (string) $item['confirm_variant'] : 'primary';
+            $itemCls   = !empty($item['item_class']) ? ' ' . e((string) $item['item_class']) : '';
+
+            $html .= '<li><form method="post" action="' . e($actionUrl) . '" class="m-0"';
+            if ($confirm !== '') {
+                $html .= ' data-confirm="' . e($confirm) . '" data-confirm-variant="' . e($variant) . '"';
+            }
+            $html .= '>';
+            $html .= csrf_field();
+            foreach (($item['fields'] ?? []) as $fieldName => $fieldVal) {
+                $html .= '<input type="hidden" name="' . e((string) $fieldName) . '" value="' . e((string) $fieldVal) . '">';
+            }
+            $html .= '<button type="submit" class="dropdown-item patient-action-item' . $itemCls . '">' . $iconHtml . $labelHtml . $badgeHtml . '</button>';
+            $html .= '</form></li>';
+            continue;
+        }
+
+        $href    = (string) ($item['href'] ?? '#');
+        $itemCls = !empty($item['item_class']) ? ' ' . e((string) $item['item_class']) : '';
+        $html   .= '<li><a class="dropdown-item patient-action-item' . $itemCls . '" href="' . e($href) . '">' . $iconHtml . $labelHtml . $badgeHtml . '</a></li>';
+    }
+
+    $html .= '</ul></div>';
+    return $html;
+}

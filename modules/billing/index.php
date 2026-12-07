@@ -247,7 +247,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                             <td class="text-muted text-nowrap"><?= e(date('M j, Y', strtotime($inv['created_at']))) ?></td>
                             <td class="text-end text-nowrap">
                                 <a href="<?= e(url('modules/billing/view.php?id=' . (int) $inv['id'])) ?>" class="btn btn-outline-primary btn-sm" title="View / Pay / Print">
-                                    <i class="bi bi-eye"></i>
+                                    <i class="bi bi-eye me-1"></i>View
                                 </a>
                             </td>
                         </tr>

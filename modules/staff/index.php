@@ -423,34 +423,45 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                                     </td>
                                     <td class="text-muted text-nowrap"><?= e($row['last_login_at'] ?: 'Never') ?></td>
                                     <td class="text-end text-nowrap">
-                                        <a href="<?= e(url('modules/staff/index.php?edit=' . (int) $row['id'])) ?>" class="btn btn-outline-primary btn-sm" title="Edit">
-                                            <i class="bi bi-pencil"></i>
-                                        </a>
-                                        <?php if ((int) $row['id'] !== (int) $currentUser['id']): ?>
-                                            <form
-                                                method="post"
-                                                action="<?= e(url('modules/staff/index.php')) ?>"
-                                                class="d-inline"
-                                                <?= $row['status'] === 'active'
-                                                    ? 'data-confirm="Deactivate staff account @' . e($row['username']) . '? They will immediately lose portal access." data-confirm-variant="warning"'
-                                                    : 'data-confirm="Reactivate staff account @' . e($row['username']) . '?" data-confirm-variant="success"' ?>
-                                            >
-                                                <?= csrf_field() ?>
-                                                <input type="hidden" name="action" value="toggle_status">
-                                                <input type="hidden" name="user_id" value="<?= e((string) $row['id']) ?>">
-                                                <?php if ($row['status'] === 'active'): ?>
-                                                    <input type="hidden" name="new_status" value="inactive">
-                                                    <button type="submit" class="btn btn-outline-warning btn-sm" title="Deactivate">
-                                                        <i class="bi bi-person-slash"></i>
-                                                    </button>
-                                                <?php else: ?>
-                                                    <input type="hidden" name="new_status" value="active">
-                                                    <button type="submit" class="btn btn-outline-success btn-sm" title="Activate">
-                                                        <i class="bi bi-person-check"></i>
-                                                    </button>
-                                                <?php endif; ?>
-                                            </form>
-                                        <?php endif; ?>
+                                        <?php
+                                        $staffId    = (int) $row['id'];
+                                        $staffItems = [
+                                            [
+                                                'type'       => 'link',
+                                                'label'      => 'Edit Staff Account',
+                                                'href'       => url('modules/staff/index.php?edit=' . $staffId),
+                                                'icon'       => 'bi-pencil-square',
+                                                'icon_class' => 'text-primary',
+                                            ],
+                                        ];
+                                        if ($staffId !== (int) $currentUser['id']) {
+                                            $isActiveStaff = ($row['status'] === 'active');
+                                            $staffItems[]  = ['type' => 'divider'];
+                                            $staffItems[]  = [
+                                                'type'            => 'post',
+                                                'label'           => $isActiveStaff ? 'Deactivate Account' : 'Activate Account',
+                                                'action_url'      => url('modules/staff/index.php'),
+                                                'icon'            => $isActiveStaff ? 'bi-person-slash' : 'bi-person-check',
+                                                'icon_class'      => $isActiveStaff ? 'text-warning' : 'text-success',
+                                                'fields'          => [
+                                                    'action'     => 'toggle_status',
+                                                    'user_id'    => (string) $staffId,
+                                                    'new_status' => $isActiveStaff ? 'inactive' : 'active',
+                                                ],
+                                                'confirm'         => $isActiveStaff
+                                                    ? 'Deactivate staff account @' . $row['username'] . '? They will immediately lose portal access.'
+                                                    : 'Reactivate staff account @' . $row['username'] . '?',
+                                                'confirm_variant' => $isActiveStaff ? 'warning' : 'success',
+                                            ];
+                                        }
+                                        echo render_table_actions_dropdown([
+                                            'id'              => 'staffActionsBtn' . $staffId,
+                                            'aria_label'      => 'View all actions for ' . $row['full_name'],
+                                            'header_title'    => $row['full_name'],
+                                            'header_subtitle' => '@' . $row['username'],
+                                            'items'           => $staffItems,
+                                        ]);
+                                        ?>
                                     </td>
                                 </tr>
                             <?php endforeach; ?>

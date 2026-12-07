@@ -280,25 +280,49 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                                             </span>
                                         </td>
                                         <td class="text-end text-nowrap">
-                                            <form method="post" action="<?= e(url('modules/doctors/schedules.php?doctor_id=' . (int) $selectedDoctor['id'])) ?>" class="d-inline">
-                                                <?= csrf_field() ?>
-                                                <input type="hidden" name="action" value="toggle_schedule">
-                                                <input type="hidden" name="doctor_id" value="<?= e((string) $selectedDoctor['id']) ?>">
-                                                <input type="hidden" name="schedule_id" value="<?= e((string) $s['id']) ?>">
-                                                <input type="hidden" name="is_active" value="<?= (int) $s['is_active'] === 1 ? '0' : '1' ?>">
-                                                <button type="submit" class="btn btn-outline-secondary btn-sm" title="Toggle Active">
-                                                    <i class="bi bi-toggle-<?= (int) $s['is_active'] === 1 ? 'on text-success' : 'off' ?>"></i>
-                                                </button>
-                                            </form>
-                                            <form method="post" action="<?= e(url('modules/doctors/schedules.php?doctor_id=' . (int) $selectedDoctor['id'])) ?>" class="d-inline" data-confirm="Remove this consultation schedule window?" data-confirm-variant="danger">
-                                                <?= csrf_field() ?>
-                                                <input type="hidden" name="action" value="remove_schedule">
-                                                <input type="hidden" name="doctor_id" value="<?= e((string) $selectedDoctor['id']) ?>">
-                                                <input type="hidden" name="schedule_id" value="<?= e((string) $s['id']) ?>">
-                                                <button type="submit" class="btn btn-outline-danger btn-sm" title="Remove">
-                                                    <i class="bi bi-trash"></i>
-                                                </button>
-                                            </form>
+                                            <?php
+                                            $schedId     = (int) $s['id'];
+                                            $selDocId    = (int) $selectedDoctor['id'];
+                                            $schedActive = ((int) $s['is_active'] === 1);
+                                            $schedUrl    = url('modules/doctors/schedules.php?doctor_id=' . $selDocId);
+                                            echo render_table_actions_dropdown([
+                                                'id'              => 'scheduleActionsBtn' . $schedId,
+                                                'aria_label'      => 'View all actions for ' . weekday_name((int) $s['day_of_week']) . ' shift',
+                                                'header_title'    => weekday_name((int) $s['day_of_week']),
+                                                'header_subtitle' => format_time_12h($s['start_time']) . ' – ' . format_time_12h($s['end_time']),
+                                                'items'           => [
+                                                    [
+                                                        'type'       => 'post',
+                                                        'label'      => $schedActive ? 'Pause Shift' : 'Activate Shift',
+                                                        'action_url' => $schedUrl,
+                                                        'icon'       => $schedActive ? 'bi-pause-circle' : 'bi-play-circle',
+                                                        'icon_class' => $schedActive ? 'text-warning' : 'text-success',
+                                                        'fields'     => [
+                                                            'action'      => 'toggle_schedule',
+                                                            'doctor_id'   => (string) $selDocId,
+                                                            'schedule_id' => (string) $schedId,
+                                                            'is_active'   => $schedActive ? '0' : '1',
+                                                        ],
+                                                    ],
+                                                    ['type' => 'divider'],
+                                                    [
+                                                        'type'            => 'post',
+                                                        'label'           => 'Remove Schedule',
+                                                        'action_url'      => $schedUrl,
+                                                        'icon'            => 'bi-trash',
+                                                        'icon_class'      => 'text-danger',
+                                                        'item_class'      => 'text-danger',
+                                                        'fields'          => [
+                                                            'action'      => 'remove_schedule',
+                                                            'doctor_id'   => (string) $selDocId,
+                                                            'schedule_id' => (string) $schedId,
+                                                        ],
+                                                        'confirm'         => 'Remove this consultation schedule window?',
+                                                        'confirm_variant' => 'danger',
+                                                    ],
+                                                ],
+                                            ]);
+                                            ?>
                                         </td>
                                     </tr>
                                 <?php endforeach; ?>
