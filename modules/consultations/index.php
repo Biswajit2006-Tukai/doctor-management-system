@@ -95,7 +95,9 @@ $pagination = paginate_params((int) $summary['total_cnt'], 15);
 $sql = 'SELECT c.*, p.patient_code, p.first_name, p.last_name, p.date_of_birth, p.gender, p.allergies,
                du.full_name AS doctor_name, d.specialization,
                a.appointment_number, a.token_code, a.appointment_date,
-               (SELECT COUNT(*) FROM prescriptions rx WHERE rx.consultation_id = c.id) AS rx_count
+               (SELECT COUNT(*) FROM prescriptions rx WHERE rx.consultation_id = c.id) AS rx_count,
+               (SELECT rx.id FROM prescriptions rx WHERE rx.consultation_id = c.id ORDER BY rx.issued_at DESC, rx.id DESC LIMIT 1) AS latest_rx_id,
+               (SELECT rx.issued_at FROM prescriptions rx WHERE rx.consultation_id = c.id ORDER BY rx.issued_at DESC, rx.id DESC LIMIT 1) AS latest_rx_issued_at
         FROM consultations c
         INNER JOIN patients p ON p.id = c.patient_id
         INNER JOIN doctors d ON d.id = c.doctor_id
@@ -423,9 +425,21 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                                     <a href="<?= e(url('modules/consultations/form.php?id=' . (int) $c['id'])) ?>" class="btn btn-outline-primary btn-sm" title="Edit / Complete Consultation">
                                         <i class="bi bi-pencil-square"></i>
                                     </a>
-                                    <a href="<?= e(url('modules/prescriptions/create.php?consultation_id=' . (int) $c['id'])) ?>" class="btn btn-outline-success btn-sm" title="Write Prescription">
-                                        <i class="bi bi-capsule"></i>
-                                    </a>
+                                    <?php if (!empty($c['latest_rx_id'])): ?>
+                                        <?php if (is_prescription_editable(['issued_at' => $c['latest_rx_issued_at']])): ?>
+                                            <a href="<?= e(url('modules/prescriptions/create.php?id=' . (int) $c['latest_rx_id'])) ?>" class="btn btn-outline-success btn-sm" title="Edit Today's Prescription">
+                                                <i class="bi bi-capsule"></i>
+                                            </a>
+                                        <?php else: ?>
+                                            <a href="<?= e(url('modules/prescriptions/view.php?id=' . (int) $c['latest_rx_id'])) ?>" class="btn btn-outline-secondary btn-sm" title="View Locked Prescription">
+                                                <i class="bi bi-lock"></i>
+                                            </a>
+                                        <?php endif; ?>
+                                    <?php else: ?>
+                                        <a href="<?= e(url('modules/prescriptions/create.php?consultation_id=' . (int) $c['id'])) ?>" class="btn btn-outline-success btn-sm" title="Write Prescription">
+                                            <i class="bi bi-capsule"></i>
+                                        </a>
+                                    <?php endif; ?>
                                 <?php endif; ?>
                             </td>
                         </tr>

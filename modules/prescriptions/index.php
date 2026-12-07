@@ -64,15 +64,16 @@ if ($dateTo !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateTo)) {
     $params[] = $dateTo;
 }
 
+$todayDate   = prescription_today_date();
 $summaryStmt = $pdo->prepare(
     'SELECT COUNT(*) AS total_cnt,
-            SUM(CASE WHEN DATE(rx.issued_at) = CURDATE() THEN 1 ELSE 0 END) AS today_cnt,
+            SUM(CASE WHEN DATE(rx.issued_at) = ? THEN 1 ELSE 0 END) AS today_cnt,
             SUM(CASE WHEN rx.consultation_id IS NOT NULL THEN 1 ELSE 0 END) AS linked_cnt
      FROM prescriptions rx
      INNER JOIN patients p ON p.id = rx.patient_id
      LEFT JOIN consultations c ON c.id = rx.consultation_id' . $whereSql
 );
-$summaryStmt->execute($params);
+$summaryStmt->execute(array_merge([$todayDate], $params));
 $summary = $summaryStmt->fetch() ?: ['total_cnt' => 0, 'today_cnt' => 0, 'linked_cnt' => 0];
 
 $pagination = paginate_params((int) $summary['total_cnt'], 15);
@@ -217,19 +218,21 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     <th>Consultation &amp; Diagnosis</th>
                     <th>Medications</th>
                     <th><?= sort_link('modules/prescriptions/index.php', 'issued_at', 'Issued', $sort, $dir, $queryState) ?></th>
+                    <th>Status</th>
                     <th class="text-end">Actions</th>
                 </tr>
             </thead>
             <tbody>
                 <?php if (empty($prescriptions)): ?>
                     <tr>
-                        <td colspan="<?= $isDoctorUser ? '6' : '7' ?>" class="text-center text-muted py-5">
+                        <td colspan="<?= $isDoctorUser ? '7' : '8' ?>" class="text-center text-muted py-5">
                             <i class="bi bi-capsule fs-2 d-block mb-2 opacity-75"></i>
                             No electronic prescriptions found.
                         </td>
                     </tr>
                 <?php else: ?>
                     <?php foreach ($prescriptions as $rx): ?>
+                        <?php $lockMeta = prescription_lock_meta($rx); ?>
                         <tr>
                             <td>
                                 <a href="<?= e(url('modules/prescriptions/view.php?id=' . (int) $rx['id'])) ?>" class="font-monospace fw-semibold text-decoration-none">
@@ -272,6 +275,11 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                                 <div><?= e(date('M j, Y', strtotime($rx['issued_at']))) ?></div>
                                 <div class="text-muted" style="font-size: 0.74rem;"><?= e(date('h:i A', strtotime($rx['issued_at']))) ?></div>
                             </td>
+                            <td class="text-nowrap">
+                                <span class="badge bg-<?= e($lockMeta['badge']) ?>">
+                                    <i class="bi <?= e($lockMeta['icon']) ?> me-1" aria-hidden="true"></i><?= e($lockMeta['label']) ?>
+                                </span>
+                            </td>
                             <td class="text-end text-nowrap">
                                 <a href="<?= e(url('modules/prescriptions/view.php?id=' . (int) $rx['id'])) ?>" class="btn btn-outline-secondary btn-sm" title="View &amp; Print">
                                     <i class="bi bi-printer"></i>
@@ -279,8 +287,8 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                                 <a href="<?= e(url('modules/prescriptions/pdf.php?id=' . (int) $rx['id'])) ?>" class="btn btn-outline-danger btn-sm" title="Download PDF">
                                     <i class="bi bi-file-earmark-pdf"></i>
                                 </a>
-                                <?php if ($isDoctorUser): ?>
-                                    <a href="<?= e(url('modules/prescriptions/create.php?id=' . (int) $rx['id'])) ?>" class="btn btn-outline-primary btn-sm" title="Edit Prescription">
+                                <?php if ($isDoctorUser && $lockMeta['editable']): ?>
+                                    <a href="<?= e(url('modules/prescriptions/create.php?id=' . (int) $rx['id'])) ?>" class="btn btn-outline-primary btn-sm" title="Edit Today's Prescription">
                                         <i class="bi bi-pencil-square"></i>
                                     </a>
                                 <?php endif; ?>

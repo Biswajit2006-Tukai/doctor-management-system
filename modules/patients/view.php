@@ -330,20 +330,30 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                                     <th>Doctor</th>
                                     <th>Consultation</th>
                                     <th>Items</th>
+                                    <th>Status</th>
                                     <th class="text-end no-print">Actions</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 <?php foreach ($patientPrescriptions as $prx): ?>
+                                    <?php $prxLock = prescription_lock_meta($prx); ?>
                                     <tr>
                                         <td class="font-monospace fw-semibold"><?= e($prx['prescription_number']) ?></td>
                                         <td><?= e(date('M j, Y', strtotime($prx['issued_at']))) ?></td>
                                         <td><?= e($prx['doctor_name']) ?></td>
                                         <td><?= e($prx['consultation_number'] ?: 'Direct Rx') ?></td>
                                         <td><span class="badge bg-teal-soft"><?= e((string) $prx['item_count']) ?> medicines</span></td>
+                                        <td class="text-nowrap">
+                                            <span class="badge bg-<?= e($prxLock['badge']) ?>">
+                                                <i class="bi <?= e($prxLock['icon']) ?> me-1" aria-hidden="true"></i><?= e($prxLock['label']) ?>
+                                            </span>
+                                        </td>
                                         <td class="text-end text-nowrap no-print">
                                             <a href="<?= e(url('modules/prescriptions/view.php?id=' . (int) $prx['id'])) ?>" class="btn btn-outline-secondary btn-sm">View / Print</a>
                                             <a href="<?= e(url('modules/prescriptions/pdf.php?id=' . (int) $prx['id'])) ?>" class="btn btn-outline-danger btn-sm">PDF</a>
+                                            <?php if ($isDoctorUser && $ownDoctorId > 0 && (int) $prx['doctor_id'] === $ownDoctorId && $prxLock['editable']): ?>
+                                                <a href="<?= e(url('modules/prescriptions/create.php?id=' . (int) $prx['id'])) ?>" class="btn btn-outline-primary btn-sm">Edit</a>
+                                            <?php endif; ?>
                                         </td>
                                     </tr>
                                 <?php endforeach; ?>

@@ -49,6 +49,16 @@ $rxStmt = $pdo->prepare(
 $rxStmt->execute([$consultationId]);
 $linkedPrescriptions = $rxStmt->fetchAll();
 
+$editableRxId = null;
+$hasLockedRx  = false;
+foreach ($linkedPrescriptions as $lrx) {
+    if (is_prescription_editable($lrx)) {
+        $editableRxId = (int) $lrx['id'];
+        break;
+    }
+    $hasLockedRx = true;
+}
+
 $statusMeta = consultation_status_meta($consultation['status']);
 $age        = calculate_age($consultation['date_of_birth']);
 $cNumber    = $consultation['consultation_number'] ?: ('CON-' . (int) $consultation['id']);
@@ -88,9 +98,15 @@ require_once __DIR__ . '/../../includes/sidebar.php';
             <a href="<?= e(url('modules/consultations/form.php?id=' . (int) $consultation['id'])) ?>" class="btn btn-outline-primary btn-sm">
                 <i class="bi bi-pencil-square me-1"></i>Edit Consultation
             </a>
-            <a href="<?= e(url('modules/prescriptions/create.php?consultation_id=' . (int) $consultation['id'])) ?>" class="btn btn-primary btn-sm">
-                <i class="bi bi-capsule me-1"></i>Write Prescription
-            </a>
+            <?php if ($editableRxId !== null): ?>
+                <a href="<?= e(url('modules/prescriptions/create.php?id=' . $editableRxId)) ?>" class="btn btn-primary btn-sm">
+                    <i class="bi bi-pencil-square me-1"></i>Edit Today's Rx
+                </a>
+            <?php elseif (!$hasLockedRx): ?>
+                <a href="<?= e(url('modules/prescriptions/create.php?consultation_id=' . (int) $consultation['id'])) ?>" class="btn btn-primary btn-sm">
+                    <i class="bi bi-capsule me-1"></i>Write Prescription
+                </a>
+            <?php endif; ?>
         <?php endif; ?>
     </div>
 </div>
@@ -219,9 +235,15 @@ require_once __DIR__ . '/../../includes/sidebar.php';
             <div class="d-flex justify-content-between align-items-center mb-3">
                 <h3 class="h6 fw-bold mb-0"><i class="bi bi-capsule me-2 text-primary-teal"></i>Linked Prescriptions</h3>
                 <?php if ($isDoctorUser): ?>
-                    <a href="<?= e(url('modules/prescriptions/create.php?consultation_id=' . (int) $consultation['id'])) ?>" class="btn btn-outline-primary btn-sm no-print">
-                        <i class="bi bi-plus-lg"></i> New Rx
-                    </a>
+                    <?php if ($editableRxId !== null): ?>
+                        <a href="<?= e(url('modules/prescriptions/create.php?id=' . $editableRxId)) ?>" class="btn btn-outline-primary btn-sm no-print">
+                            <i class="bi bi-pencil-square me-1"></i>Edit Today's Rx
+                        </a>
+                    <?php elseif (!$hasLockedRx): ?>
+                        <a href="<?= e(url('modules/prescriptions/create.php?consultation_id=' . (int) $consultation['id'])) ?>" class="btn btn-outline-primary btn-sm no-print">
+                            <i class="bi bi-plus-lg"></i> New Rx
+                        </a>
+                    <?php endif; ?>
                 <?php endif; ?>
             </div>
 
@@ -230,17 +252,26 @@ require_once __DIR__ . '/../../includes/sidebar.php';
             <?php else: ?>
                 <div class="d-flex flex-column gap-2">
                     <?php foreach ($linkedPrescriptions as $rx): ?>
+                        <?php $rxLockMeta = prescription_lock_meta($rx); ?>
                         <div class="border rounded p-3 small">
-                            <div class="d-flex justify-content-between align-items-center mb-1">
+                            <div class="d-flex justify-content-between align-items-center mb-1 gap-2">
                                 <a href="<?= e(url('modules/prescriptions/view.php?id=' . (int) $rx['id'])) ?>" class="fw-bold font-monospace text-decoration-none">
                                     <?= e($rx['prescription_number']) ?>
                                 </a>
                                 <span class="badge bg-teal-soft"><?= e((string) $rx['item_count']) ?> items</span>
                             </div>
-                            <div class="text-muted mb-2"><?= e(date('M j, Y h:i A', strtotime($rx['issued_at']))) ?></div>
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-1 mb-2">
+                                <span class="text-muted"><?= e(date('M j, Y h:i A', strtotime($rx['issued_at']))) ?></span>
+                                <span class="badge bg-<?= e($rxLockMeta['badge']) ?>" style="font-size: 0.68rem;">
+                                    <i class="bi <?= e($rxLockMeta['icon']) ?> me-1" aria-hidden="true"></i><?= e($rxLockMeta['label']) ?>
+                                </span>
+                            </div>
                             <div class="d-flex gap-2 no-print">
                                 <a href="<?= e(url('modules/prescriptions/view.php?id=' . (int) $rx['id'])) ?>" class="btn btn-outline-secondary btn-sm flex-fill">View / Print</a>
                                 <a href="<?= e(url('modules/prescriptions/pdf.php?id=' . (int) $rx['id'])) ?>" class="btn btn-outline-primary btn-sm flex-fill">PDF</a>
+                                <?php if ($isDoctorUser && $rxLockMeta['editable']): ?>
+                                    <a href="<?= e(url('modules/prescriptions/create.php?id=' . (int) $rx['id'])) ?>" class="btn btn-outline-success btn-sm flex-fill">Edit</a>
+                                <?php endif; ?>
                             </div>
                         </div>
                     <?php endforeach; ?>

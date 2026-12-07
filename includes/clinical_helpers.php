@@ -623,12 +623,118 @@ function save_consultation(PDO $pdo, array $data, int $doctorId, int $actorUserI
 }
 
 /**
+ * Returns the configured application DateTimeZone (APP_TIMEZONE, falling back to UTC).
+ */
+function app_timezone(): DateTimeZone
+{
+    static $tz = null;
+    if ($tz instanceof DateTimeZone) {
+        return $tz;
+    }
+
+    $tzName = defined('APP_TIMEZONE') ? (string) APP_TIMEZONE : 'UTC';
+    try {
+        $tz = new DateTimeZone($tzName !== '' ? $tzName : 'UTC');
+    } catch (Throwable $e) {
+        $tz = new DateTimeZone('UTC');
+    }
+    return $tz;
+}
+
+/**
+ * Returns today's calendar date (YYYY-MM-DD) in APP_TIMEZONE.
+ */
+function prescription_today_date(?DateTimeInterface $now = null): string
+{
+    $tz = app_timezone();
+    $dt = $now !== null
+        ? DateTimeImmutable::createFromInterface($now)->setTimezone($tz)
+        : new DateTimeImmutable('now', $tz);
+    return $dt->format('Y-m-d');
+}
+
+/**
+ * Extracts the prescription's creation calendar date (YYYY-MM-DD) in APP_TIMEZONE.
+ */
+function prescription_created_date(array $prescription): ?string
+{
+    $raw = trim((string) ($prescription['issued_at'] ?? ($prescription['created_at'] ?? '')));
+    if ($raw === '') {
+        return null;
+    }
+
+    $tz = app_timezone();
+    foreach (['Y-m-d H:i:s', 'Y-m-d H:i', 'Y-m-d'] as $fmt) {
+        $dt = DateTimeImmutable::createFromFormat($fmt, $raw, $tz);
+        if ($dt instanceof DateTimeImmutable) {
+            return $dt->format('Y-m-d');
+        }
+    }
+
+    try {
+        return (new DateTimeImmutable($raw, $tz))->format('Y-m-d');
+    } catch (Throwable $e) {
+        return null;
+    }
+}
+
+/**
+ * Checks whether a prescription can still be edited (only on its creation calendar day in APP_TIMEZONE).
+ */
+function is_prescription_editable(array $prescription, ?DateTimeInterface $now = null): bool
+{
+    $createdDate = prescription_created_date($prescription);
+    if ($createdDate === null) {
+        return false;
+    }
+
+    return $createdDate === prescription_today_date($now);
+}
+
+/**
+ * Returns UI status metadata for a prescription's date-wise lock state.
+ *
+ * @return array{editable: bool, status: string, label: string, badge: string, icon: string, created_date: ?string}
+ */
+function prescription_lock_meta(array $prescription, ?DateTimeInterface $now = null): array
+{
+    $createdDate = prescription_created_date($prescription);
+    $editable    = is_prescription_editable($prescription, $now);
+
+    if ($editable) {
+        return [
+            'editable'     => true,
+            'status'       => 'editable',
+            'label'        => 'Editable Today',
+            'badge'        => 'status-editable',
+            'icon'         => 'bi-pencil-square',
+            'created_date' => $createdDate,
+        ];
+    }
+
+    return [
+        'editable'     => false,
+        'status'       => 'locked',
+        'label'        => 'Locked – View Only',
+        'badge'        => 'status-locked',
+        'icon'         => 'bi-lock-fill',
+        'created_date' => $createdDate,
+    ];
+}
+
+/**
  * Validates and saves (creates or updates) an electronic prescription with multiple medicine items.
  *
- * @return array{ok: bool, id?: int, prescription_number?: string, error?: string}
+ * @return array{ok: bool, id?: int, prescription_number?: string, locked?: bool, updated?: bool, error?: string}
  */
-function save_prescription(PDO $pdo, array $data, int $doctorId, int $actorUserId): array
+function save_prescription(PDO $pdo, array $data, int $doctorId, int $actorUserId, ?DateTimeInterface $now = null): array
 {
+    $tz               = app_timezone();
+    $nowDt            = $now !== null
+        ? DateTimeImmutable::createFromInterface($now)->setTimezone($tz)
+        : new DateTimeImmutable('now', $tz);
+    $issuedAtStr      = $nowDt->format('Y-m-d H:i:s');
+
     $prescriptionId   = (int) ($data['prescription_id'] ?? 0);
     $patientId        = (int) ($data['patient_id'] ?? 0);
     $consultationId   = !empty($data['consultation_id']) ? (int) $data['consultation_id'] : null;
@@ -729,8 +835,9 @@ function save_prescription(PDO $pdo, array $data, int $doctorId, int $actorUserI
         }
 
         // Verify consultation ownership & patient match if linked
+        $conRow = null;
         if ($consultationId !== null) {
-            $conStmt = $pdo->prepare('SELECT id, patient_id, doctor_id, diagnosis, follow_up_date FROM consultations WHERE id = ? LIMIT 1');
+            $conStmt = $pdo->prepare('SELECT id, consultation_number, patient_id, doctor_id, diagnosis, follow_up_date FROM consultations WHERE id = ? LIMIT 1');
             $conStmt->execute([$consultationId]);
             $conRow = $conStmt->fetch();
             if (!$conRow) {
@@ -753,10 +860,11 @@ function save_prescription(PDO $pdo, array $data, int $doctorId, int $actorUserI
             }
         }
 
+        $existing = null;
         if ($prescriptionId > 0) {
             $exStmt = $pdo->prepare('SELECT * FROM prescriptions WHERE id = ? FOR UPDATE');
             $exStmt->execute([$prescriptionId]);
-            $existing = $exStmt->fetch();
+            $existing = $exStmt->fetch() ?: null;
             if (!$existing) {
                 $pdo->rollBack();
                 return ['ok' => false, 'error' => 'Prescription record not found.'];
@@ -765,7 +873,73 @@ function save_prescription(PDO $pdo, array $data, int $doctorId, int $actorUserI
                 $pdo->rollBack();
                 return ['ok' => false, 'error' => 'Unauthorized: you may only edit your own prescriptions.'];
             }
+            if (!is_prescription_editable($existing, $nowDt)) {
+                $pdo->rollBack();
+                $createdDate = prescription_created_date($existing) ?? 'an earlier date';
+                log_audit(
+                    $actorUserId,
+                    'prescription_edit_blocked',
+                    'prescription',
+                    $prescriptionId,
+                    sprintf('Blocked edit attempt on locked prescription %s (created %s)', $existing['prescription_number'], $createdDate)
+                );
+                return [
+                    'ok'     => false,
+                    'locked' => true,
+                    'error'  => sprintf(
+                        'Locked – View Only: Prescription %s was created on %s and can no longer be edited or updated.',
+                        $existing['prescription_number'],
+                        $createdDate
+                    ),
+                ];
+            }
+        } elseif ($consultationId !== null) {
+            // Prevent accidental same-day duplicate prescriptions for the same consultation;
+            // never overwrite an older locked prescription.
+            $conRxStmt = $pdo->prepare(
+                'SELECT * FROM prescriptions
+                 WHERE consultation_id = ? AND doctor_id = ?
+                 ORDER BY issued_at DESC, id DESC
+                 LIMIT 1
+                 FOR UPDATE'
+            );
+            $conRxStmt->execute([$consultationId, $doctorId]);
+            $existingConRx = $conRxStmt->fetch() ?: null;
+            if ($existingConRx) {
+                if (is_prescription_editable($existingConRx, $nowDt)) {
+                    $existing       = $existingConRx;
+                    $prescriptionId = (int) $existingConRx['id'];
+                } else {
+                    $pdo->rollBack();
+                    $createdDate = prescription_created_date($existingConRx) ?? 'an earlier date';
+                    log_audit(
+                        $actorUserId,
+                        'prescription_create_blocked',
+                        'consultation',
+                        $consultationId,
+                        sprintf(
+                            'Blocked new prescription on consultation #%d with locked prescription %s (created %s)',
+                            $consultationId,
+                            $existingConRx['prescription_number'],
+                            $createdDate
+                        )
+                    );
+                    return [
+                        'ok'     => false,
+                        'locked' => true,
+                        'error'  => sprintf(
+                            'Consultation %s already has a locked prescription (%s from %s). Please start a new consultation to issue a new prescription today.',
+                            $conRow['consultation_number'] ?: ('#' . $consultationId),
+                            $existingConRx['prescription_number'],
+                            $createdDate
+                        ),
+                    ];
+                }
+            }
+        }
 
+        $isUpdate = ($prescriptionId > 0 && $existing !== null);
+        if ($isUpdate) {
             $rxNumber = $existing['prescription_number'];
             $upd = $pdo->prepare(
                 'UPDATE prescriptions
@@ -791,7 +965,7 @@ function save_prescription(PDO $pdo, array $data, int $doctorId, int $actorUserI
             $ins = $pdo->prepare(
                 'INSERT INTO prescriptions
                  (consultation_id, patient_id, doctor_id, prescription_number, diagnosis_summary, follow_up_date, notes, doctor_signature, issued_at)
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, NOW())'
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
             );
             $ins->execute([
                 $consultationId,
@@ -802,6 +976,7 @@ function save_prescription(PDO $pdo, array $data, int $doctorId, int $actorUserI
                 $followUpDate !== '' ? $followUpDate : null,
                 $notes !== '' ? $notes : null,
                 mb_substr($doctorSignature, 0, 150),
+                $issuedAtStr,
             ]);
             $savedId = (int) $pdo->lastInsertId();
         }
@@ -832,7 +1007,7 @@ function save_prescription(PDO $pdo, array $data, int $doctorId, int $actorUserI
 
         log_audit(
             $actorUserId,
-            $prescriptionId > 0 ? 'prescription_updated' : 'prescription_created',
+            $isUpdate ? 'prescription_updated' : 'prescription_created',
             'prescription',
             $savedId,
             sprintf('%s (%d medicines) for %s %s (%s)', $rxNumber, count($cleanItems), $patient['first_name'], $patient['last_name'], $patient['patient_code'])
@@ -842,6 +1017,7 @@ function save_prescription(PDO $pdo, array $data, int $doctorId, int $actorUserI
             'ok'                  => true,
             'id'                  => $savedId,
             'prescription_number' => $rxNumber,
+            'updated'             => $isUpdate,
         ];
     } catch (PDOException $e) {
         if ($pdo->inTransaction()) {

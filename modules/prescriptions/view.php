@@ -45,7 +45,8 @@ $itemStmt = $pdo->prepare('SELECT * FROM prescription_items WHERE prescription_i
 $itemStmt->execute([$rxId]);
 $items = $itemStmt->fetchAll();
 
-$age = calculate_age($rx['date_of_birth']);
+$age      = calculate_age($rx['date_of_birth']);
+$lockMeta = prescription_lock_meta($rx);
 
 $pageTitle   = 'Prescription ' . $rx['prescription_number'];
 $activeMenu  = 'prescriptions';
@@ -62,6 +63,9 @@ require_once __DIR__ . '/../../includes/sidebar.php';
     <div>
         <h2 class="h4 fw-bold mb-1">
             Electronic Prescription <span class="font-monospace"><?= e($rx['prescription_number']) ?></span>
+            <span class="badge bg-<?= e($lockMeta['badge']) ?> ms-2 fs-6">
+                <i class="bi <?= e($lockMeta['icon']) ?> me-1" aria-hidden="true"></i><?= e($lockMeta['label']) ?>
+            </span>
         </h2>
         <p class="text-muted small mb-0">Issued <?= e(date('M j, Y h:i A', strtotime($rx['issued_at']))) ?></p>
     </div>
@@ -69,9 +73,9 @@ require_once __DIR__ . '/../../includes/sidebar.php';
         <a href="<?= e(url('modules/prescriptions/index.php')) ?>" class="btn btn-outline-secondary btn-sm">
             <i class="bi bi-arrow-left me-1"></i>All Prescriptions
         </a>
-        <?php if ($isDoctorUser): ?>
+        <?php if ($isDoctorUser && $lockMeta['editable']): ?>
             <a href="<?= e(url('modules/prescriptions/create.php?id=' . (int) $rx['id'])) ?>" class="btn btn-outline-primary btn-sm">
-                <i class="bi bi-pencil-square me-1"></i>Edit
+                <i class="bi bi-pencil-square me-1"></i>Edit Prescription
             </a>
         <?php endif; ?>
         <button type="button" class="btn btn-primary btn-sm" onclick="window.print()">
@@ -82,6 +86,15 @@ require_once __DIR__ . '/../../includes/sidebar.php';
         </a>
     </div>
 </div>
+
+<?php if (!$lockMeta['editable']): ?>
+    <div class="alert alert-secondary small mb-4 no-print d-flex align-items-center gap-2">
+        <i class="bi bi-lock-fill text-muted"></i>
+        <span>
+            <strong>Locked – View Only:</strong> This prescription was issued on <?= e(date('M j, Y', strtotime($rx['issued_at']))) ?> and is permanently locked to preserve clinical history. Viewing, printing, and PDF download remain available.
+        </span>
+    </div>
+<?php endif; ?>
 
 <!-- Printable Professional A4 Prescription Sheet -->
 <div class="card-clean p-4 p-md-5 mx-auto" style="max-width: 880px;">

@@ -377,18 +377,31 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                 <?php else: ?>
                     <div class="d-flex flex-column gap-2" style="max-height: 220px; overflow-y: auto;">
                         <?php foreach ($clinicalHistory['prescriptions'] as $prx): ?>
-                            <div class="border rounded p-2 small d-flex justify-content-between align-items-center">
-                                <div>
-                                    <a href="<?= e(url('modules/prescriptions/view.php?id=' . (int) $prx['id'])) ?>" class="fw-semibold font-monospace text-decoration-none">
-                                        <?= e($prx['prescription_number']) ?>
-                                    </a>
+                            <?php $prxLock = prescription_lock_meta($prx); ?>
+                            <div class="border rounded p-2 small d-flex justify-content-between align-items-center gap-2">
+                                <div class="min-width-0">
+                                    <div class="d-flex flex-wrap align-items-center gap-1">
+                                        <a href="<?= e(url('modules/prescriptions/view.php?id=' . (int) $prx['id'])) ?>" class="fw-semibold font-monospace text-decoration-none">
+                                            <?= e($prx['prescription_number']) ?>
+                                        </a>
+                                        <span class="badge bg-<?= e($prxLock['badge']) ?>" style="font-size: 0.65rem;">
+                                            <i class="bi <?= e($prxLock['icon']) ?> me-1" aria-hidden="true"></i><?= e($prxLock['label']) ?>
+                                        </span>
+                                    </div>
                                     <div class="text-muted" style="font-size: 0.74rem;">
                                         <?= e(date('M j, Y', strtotime($prx['issued_at']))) ?> &middot; <?= e((string) $prx['item_count']) ?> medicines
                                     </div>
                                 </div>
-                                <a href="<?= e(url('modules/prescriptions/pdf.php?id=' . (int) $prx['id'])) ?>" class="btn btn-outline-secondary btn-sm" title="Download PDF">
-                                    <i class="bi bi-file-earmark-pdf"></i>
-                                </a>
+                                <div class="d-flex gap-1 flex-shrink-0">
+                                    <?php if ($prxLock['editable']): ?>
+                                        <a href="<?= e(url('modules/prescriptions/create.php?id=' . (int) $prx['id'])) ?>" class="btn btn-outline-primary btn-sm" title="Edit Today's Prescription">
+                                            <i class="bi bi-pencil-square"></i>
+                                        </a>
+                                    <?php endif; ?>
+                                    <a href="<?= e(url('modules/prescriptions/pdf.php?id=' . (int) $prx['id'])) ?>" class="btn btn-outline-secondary btn-sm" title="Download PDF">
+                                        <i class="bi bi-file-earmark-pdf"></i>
+                                    </a>
+                                </div>
                             </div>
                         <?php endforeach; ?>
                     </div>

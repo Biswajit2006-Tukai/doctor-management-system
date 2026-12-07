@@ -17,11 +17,12 @@ $prescriptionId = isset($_GET['id']) ? (int) $_GET['id'] : 0;
 $preConsultId   = isset($_GET['consultation_id']) ? (int) $_GET['consultation_id'] : 0;
 $prePatientId   = isset($_GET['patient_id']) ? (int) $_GET['patient_id'] : 0;
 
-$prescription = null;
-$items        = [];
-$errors       = [];
+$prescription  = null;
+$items         = [];
+$errors        = [];
+$sameDayNotice = null;
 
-// Load existing prescription if editing
+// Load existing prescription if editing (enforce same-day edit lock on GET)
 if ($prescriptionId > 0) {
     $rxStmt = $pdo->prepare('SELECT * FROM prescriptions WHERE id = ? LIMIT 1');
     $rxStmt->execute([$prescriptionId]);
@@ -35,6 +36,21 @@ if ($prescriptionId > 0) {
         log_audit((int) $currentUser['id'], 'access_denied', 'prescription_edit', $prescriptionId, 'Doctor attempted to edit another doctor prescription');
         redirect('unauthorized.php');
     }
+    if (!is_prescription_editable($prescription)) {
+        $createdDate = prescription_created_date($prescription) ?? 'an earlier date';
+        log_audit(
+            (int) $currentUser['id'],
+            'prescription_edit_blocked',
+            'prescription',
+            $prescriptionId,
+            sprintf('Blocked direct edit URL for locked prescription %s (created %s)', $prescription['prescription_number'], $createdDate)
+        );
+        set_flash(
+            'warning',
+            sprintf('Locked – View Only: Prescription %s was created on %s and cannot be edited.', $prescription['prescription_number'], $createdDate)
+        );
+        redirect('modules/prescriptions/view.php?id=' . $prescriptionId);
+    }
 
     $itemStmt = $pdo->prepare('SELECT * FROM prescription_items WHERE prescription_id = ? ORDER BY id ASC');
     $itemStmt->execute([$prescriptionId]);
@@ -44,7 +60,7 @@ if ($prescriptionId > 0) {
     $preConsultId = !empty($prescription['consultation_id']) ? (int) $prescription['consultation_id'] : 0;
 }
 
-// If started from a consultation, verify ownership and prefill
+// If started from a consultation, verify ownership, resolve same-day Rx, or block if locked Rx exists
 $linkedConsultation = null;
 if ($preConsultId > 0) {
     $cStmt = $pdo->prepare('SELECT * FROM consultations WHERE id = ? LIMIT 1');
@@ -60,6 +76,49 @@ if ($preConsultId > 0) {
         redirect('unauthorized.php');
     }
     $prePatientId = (int) $linkedConsultation['patient_id'];
+
+    if ($prescription === null) {
+        $conRxStmt = $pdo->prepare(
+            'SELECT * FROM prescriptions
+             WHERE consultation_id = ? AND doctor_id = ?
+             ORDER BY issued_at DESC, id DESC
+             LIMIT 1'
+        );
+        $conRxStmt->execute([$preConsultId, $ownDoctorId]);
+        $existingConRx = $conRxStmt->fetch() ?: null;
+        if ($existingConRx) {
+            if (is_prescription_editable($existingConRx)) {
+                $prescription   = $existingConRx;
+                $prescriptionId = (int) $existingConRx['id'];
+                $itemStmt       = $pdo->prepare('SELECT * FROM prescription_items WHERE prescription_id = ? ORDER BY id ASC');
+                $itemStmt->execute([$prescriptionId]);
+                $items         = $itemStmt->fetchAll();
+                $sameDayNotice = sprintf(
+                    'Loaded today\'s existing prescription %s for this consultation. Saving will update it without creating duplicates.',
+                    $existingConRx['prescription_number']
+                );
+            } elseif (!is_post()) {
+                $createdDate = prescription_created_date($existingConRx) ?? 'an earlier date';
+                log_audit(
+                    (int) $currentUser['id'],
+                    'prescription_create_blocked',
+                    'consultation',
+                    $preConsultId,
+                    sprintf('Blocked new prescription on consultation #%d with locked prescription %s (created %s)', $preConsultId, $existingConRx['prescription_number'], $createdDate)
+                );
+                set_flash(
+                    'warning',
+                    sprintf(
+                        'Consultation %s already has a locked prescription (%s from %s). Please start a new consultation to issue a new prescription today.',
+                        $linkedConsultation['consultation_number'] ?: ('#' . $preConsultId),
+                        $existingConRx['prescription_number'],
+                        $createdDate
+                    )
+                );
+                redirect('modules/prescriptions/view.php?id=' . (int) $existingConRx['id']);
+            }
+        }
+    }
 }
 
 // Verify patient ownership if preselected
@@ -85,30 +144,44 @@ if (is_post()) {
     require_valid_csrf();
     $action = (string) ($_POST['action'] ?? '');
 
-    if ($action === 'save_prescription') {
-        $submitMode = (string) ($_POST['submit_mode'] ?? 'save');
-        $res        = save_prescription($pdo, $_POST, $ownDoctorId, (int) $currentUser['id']);
-
-        if ($res['ok']) {
-            if ($submitMode === 'save_and_pdf') {
-                redirect('modules/prescriptions/pdf.php?id=' . (int) $res['id']);
-            }
-            set_flash('success', 'Prescription ' . $res['prescription_number'] . ' saved successfully.');
-            redirect('modules/prescriptions/view.php?id=' . (int) $res['id']);
-        }
-
-        $errors[] = $res['error'] ?? 'Unable to save prescription.';
-        $formState = [
-            'prescription_id'   => (int) ($_POST['prescription_id'] ?? $prescriptionId),
-            'patient_id'        => (int) ($_POST['patient_id'] ?? 0),
-            'consultation_id'   => (int) ($_POST['consultation_id'] ?? 0),
-            'diagnosis_summary' => trim((string) ($_POST['diagnosis_summary'] ?? '')),
-            'follow_up_date'    => trim((string) ($_POST['follow_up_date'] ?? '')),
-            'notes'             => trim((string) ($_POST['notes'] ?? '')),
-            'doctor_signature'  => trim((string) ($_POST['doctor_signature'] ?? '')),
-        ];
-        $items = is_array($_POST['items'] ?? null) ? array_values($_POST['items']) : [];
+    if ($action !== 'save_prescription') {
+        log_audit((int) $currentUser['id'], 'prescription_invalid_action', 'prescription', $prescriptionId ?: null, 'Unsupported POST action: ' . $action);
+        set_flash('danger', 'Unsupported or unauthorized prescription action.');
+        redirect('modules/prescriptions/index.php');
     }
+
+    $submitMode = (string) ($_POST['submit_mode'] ?? 'save');
+    $res        = save_prescription($pdo, $_POST, $ownDoctorId, (int) $currentUser['id']);
+
+    if ($res['ok']) {
+        if ($submitMode === 'save_and_pdf') {
+            redirect('modules/prescriptions/pdf.php?id=' . (int) $res['id']);
+        }
+        $verb = !empty($res['updated']) ? 'updated' : 'saved';
+        set_flash('success', 'Prescription ' . $res['prescription_number'] . ' ' . $verb . ' successfully.');
+        redirect('modules/prescriptions/view.php?id=' . (int) $res['id']);
+    }
+
+    if (!empty($res['locked'])) {
+        set_flash('danger', $res['error'] ?? 'This prescription is locked and cannot be modified.');
+        $postedRxId = (int) ($_POST['prescription_id'] ?? $prescriptionId);
+        if ($postedRxId > 0) {
+            redirect('modules/prescriptions/view.php?id=' . $postedRxId);
+        }
+        redirect('modules/prescriptions/index.php');
+    }
+
+    $errors[] = $res['error'] ?? 'Unable to save prescription.';
+    $formState = [
+        'prescription_id'   => (int) ($_POST['prescription_id'] ?? $prescriptionId),
+        'patient_id'        => (int) ($_POST['patient_id'] ?? 0),
+        'consultation_id'   => (int) ($_POST['consultation_id'] ?? 0),
+        'diagnosis_summary' => trim((string) ($_POST['diagnosis_summary'] ?? '')),
+        'follow_up_date'    => trim((string) ($_POST['follow_up_date'] ?? '')),
+        'notes'             => trim((string) ($_POST['notes'] ?? '')),
+        'doctor_signature'  => trim((string) ($_POST['doctor_signature'] ?? '')),
+    ];
+    $items = is_array($_POST['items'] ?? null) ? array_values($_POST['items']) : [];
 }
 
 if (empty($items)) {
@@ -127,10 +200,11 @@ $doctorPatients = get_doctor_patients_list($pdo, $ownDoctorId);
 
 // Fetch this doctor's consultations for client-side patient->consultation linking
 $conListStmt = $pdo->prepare(
-    'SELECT id, patient_id, consultation_number, chief_complaint, diagnosis, follow_up_date, created_at
-     FROM consultations
-     WHERE doctor_id = ?
-     ORDER BY created_at DESC, id DESC
+    'SELECT c.id, c.patient_id, c.consultation_number, c.chief_complaint, c.diagnosis, c.follow_up_date, c.created_at,
+            (SELECT rx.issued_at FROM prescriptions rx WHERE rx.consultation_id = c.id ORDER BY rx.issued_at DESC, rx.id DESC LIMIT 1) AS latest_rx_issued_at
+     FROM consultations c
+     WHERE c.doctor_id = ?
+     ORDER BY c.created_at DESC, c.id DESC
      LIMIT 200'
 );
 $conListStmt->execute([$ownDoctorId]);
@@ -138,6 +212,10 @@ $doctorConsultations = $conListStmt->fetchAll();
 
 $consultationsByPatient = [];
 foreach ($doctorConsultations as $cRow) {
+    // Skip consultations that already have a locked prescription from an earlier date
+    if (!empty($cRow['latest_rx_issued_at']) && !is_prescription_editable(['issued_at' => $cRow['latest_rx_issued_at']])) {
+        continue;
+    }
     $pidKey = (string) $cRow['patient_id'];
     $consultationsByPatient[$pidKey][] = [
         'id'        => (int) $cRow['id'],
@@ -164,13 +242,30 @@ require_once __DIR__ . '/../../includes/sidebar.php';
 
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4 no-print">
     <div>
-        <h2 class="h4 fw-bold mb-1"><?= e($pageTitle) ?></h2>
-        <p class="text-muted small mb-0">Select your patient, optionally link a consultation, and add prescribed medicines.</p>
+        <h2 class="h4 fw-bold mb-1">
+            <?= e($pageTitle) ?>
+            <?php if ($prescriptionId > 0): ?>
+                <span class="badge bg-status-editable ms-2 fs-6">
+                    <i class="bi bi-pencil-square me-1"></i>Editable Today
+                </span>
+            <?php else: ?>
+                <span class="badge bg-status-editable ms-2 fs-6">
+                    <i class="bi bi-calendar-check me-1"></i>Editable Today (<?= e(prescription_today_date()) ?>)
+                </span>
+            <?php endif; ?>
+        </h2>
+        <p class="text-muted small mb-0">
+            Select your patient, optionally link a consultation, and add prescribed medicines. Prescriptions can only be edited on their creation date (<?= e(app_timezone()->getName()) ?>).
+        </p>
     </div>
     <a href="<?= e(url('modules/prescriptions/index.php')) ?>" class="btn btn-outline-secondary btn-sm">
         <i class="bi bi-arrow-left me-1"></i>All Prescriptions
     </a>
 </div>
+
+<?php if ($sameDayNotice !== null): ?>
+    <div class="alert alert-info small"><i class="bi bi-info-circle-fill me-2"></i><?= e($sameDayNotice) ?></div>
+<?php endif; ?>
 
 <?php foreach ($errors as $err): ?>
     <div class="alert alert-danger small"><i class="bi bi-exclamation-triangle-fill me-2"></i><?= e($err) ?></div>

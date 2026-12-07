@@ -919,6 +919,8 @@ body.auth-layout {
 
 .badge-status-completed,
 .bg-status-completed,
+.badge-status-editable,
+.bg-status-editable,
 .badge-status-paid,
 .bg-status-paid,
 .badge-status-active,
@@ -968,6 +970,8 @@ body.auth-layout {
 
 .badge-status-scheduled,
 .bg-status-scheduled,
+.badge-status-locked,
+.bg-status-locked,
 .badge-status-inactive,
 .bg-status-inactive,
 .badge-status-void,
