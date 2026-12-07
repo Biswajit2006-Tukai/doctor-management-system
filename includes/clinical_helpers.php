@@ -194,6 +194,123 @@ function get_doctor_patients_list(PDO $pdo, int $doctorId): array
 }
 
 /**
+ * Resolves active in-progress consultations and open appointments for a doctor's patients
+ * so My Patients -> Start Consultation links directly to the right visit without duplicates.
+ *
+ * @param array<int, int|string> $patientIds
+ * @return array<int, array{consultation_id: ?int, appointment_id: ?int, href: string}>
+ */
+function resolve_doctor_patient_consultation_map(PDO $pdo, int $doctorId, array $patientIds): array
+{
+    $cleanIds = [];
+    foreach ($patientIds as $pid) {
+        $id = (int) $pid;
+        if ($id > 0) {
+            $cleanIds[$id] = $id;
+        }
+    }
+    $cleanIds = array_values($cleanIds);
+
+    $result = [];
+    if ($doctorId <= 0 || empty($cleanIds)) {
+        return $result;
+    }
+
+    foreach ($cleanIds as $id) {
+        $result[$id] = [
+            'consultation_id' => null,
+            'appointment_id'  => null,
+            'href'            => 'modules/consultations/form.php?patient_id=' . $id,
+        ];
+    }
+
+    $placeholders = implode(',', array_fill(0, count($cleanIds), '?'));
+
+    // 1. Check for existing in-progress consultations (prefer most recently updated / created)
+    $conSql = "SELECT id, patient_id, appointment_id
+               FROM consultations
+               WHERE doctor_id = ?
+                 AND patient_id IN ($placeholders)
+                 AND status = 'in_progress'
+               ORDER BY updated_at DESC, id DESC";
+    $conStmt = $pdo->prepare($conSql);
+    $conStmt->execute(array_merge([$doctorId], $cleanIds));
+    foreach ($conStmt->fetchAll() as $row) {
+        $pid = (int) $row['patient_id'];
+        if ($result[$pid]['consultation_id'] === null) {
+            $result[$pid]['consultation_id'] = (int) $row['id'];
+            if (!empty($row['appointment_id'])) {
+                $result[$pid]['appointment_id'] = (int) $row['appointment_id'];
+            }
+        }
+    }
+
+    // 2. Check for active/open appointments without a completed consultation
+    $apptSql = "SELECT a.id, a.patient_id, c.id AS linked_consultation_id, c.status AS linked_consultation_status
+                FROM appointments a
+                LEFT JOIN consultations c ON c.appointment_id = a.id
+                WHERE a.doctor_id = ?
+                  AND a.patient_id IN ($placeholders)
+                  AND a.status IN ('in_consultation', 'in_progress', 'waiting', 'checked_in', 'arrived', 'confirmed', 'scheduled')
+                  AND (c.id IS NULL OR c.status != 'completed')
+                ORDER BY
+                  CASE
+                    WHEN a.appointment_date = CURDATE() THEN 0
+                    WHEN a.appointment_date > CURDATE() THEN 1
+                    ELSE 2
+                  END ASC,
+                  CASE a.status
+                    WHEN 'in_consultation' THEN 1
+                    WHEN 'in_progress' THEN 1
+                    WHEN 'waiting' THEN 2
+                    WHEN 'checked_in' THEN 2
+                    WHEN 'arrived' THEN 3
+                    WHEN 'confirmed' THEN 4
+                    ELSE 5
+                  END ASC,
+                  a.appointment_date ASC,
+                  a.appointment_time ASC,
+                  a.id DESC";
+    $apptStmt = $pdo->prepare($apptSql);
+    $apptStmt->execute(array_merge([$doctorId], $cleanIds));
+    foreach ($apptStmt->fetchAll() as $row) {
+        $pid = (int) $row['patient_id'];
+        if ($result[$pid]['appointment_id'] === null) {
+            $result[$pid]['appointment_id'] = (int) $row['id'];
+            if ($result[$pid]['consultation_id'] === null && !empty($row['linked_consultation_id'])) {
+                $result[$pid]['consultation_id'] = (int) $row['linked_consultation_id'];
+            }
+        }
+    }
+
+    // Build canonical consultation form URL
+    foreach ($result as $pid => $ctx) {
+        if ($ctx['consultation_id'] !== null) {
+            $result[$pid]['href'] = 'modules/consultations/form.php?id=' . $ctx['consultation_id'] . '&patient_id=' . $pid;
+        } elseif ($ctx['appointment_id'] !== null) {
+            $result[$pid]['href'] = 'modules/consultations/form.php?appointment_id=' . $ctx['appointment_id'] . '&patient_id=' . $pid;
+        }
+    }
+
+    return $result;
+}
+
+/**
+ * Resolves consultation/appointment context for a single (doctor, patient) pair.
+ *
+ * @return array{consultation_id: ?int, appointment_id: ?int, href: string}
+ */
+function resolve_doctor_patient_consultation_context(PDO $pdo, int $doctorId, int $patientId): array
+{
+    $map = resolve_doctor_patient_consultation_map($pdo, $doctorId, [$patientId]);
+    return $map[$patientId] ?? [
+        'consultation_id' => null,
+        'appointment_id'  => null,
+        'href'            => 'modules/consultations/form.php?patient_id=' . $patientId,
+    ];
+}
+
+/**
  * Fetches past consultations, prescriptions, and appointments for a patient (optionally scoped to a doctor).
  *
  * @return array{appointments: array, consultations: array, prescriptions: array}

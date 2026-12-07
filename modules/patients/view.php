@@ -69,6 +69,12 @@ if ($canManage) {
     $patientInvoices = $invStmt->fetchAll();
 }
 
+$doctorConsultHref = 'modules/consultations/form.php?patient_id=' . (int) $patient['id'];
+if ($isDoctorUser && $ownDoctorId > 0) {
+    $consultCtx        = resolve_doctor_patient_consultation_context($pdo, $ownDoctorId, $patientId);
+    $doctorConsultHref = $consultCtx['href'];
+}
+
 $age         = calculate_age($patient['date_of_birth']);
 $pageTitle   = 'Patient History: ' . $patient['first_name'] . ' ' . $patient['last_name'];
 $activeMenu  = 'patients';
@@ -97,7 +103,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
             <i class="bi bi-arrow-left me-1"></i>Back to Directory
         </a>
         <?php if ($isDoctorUser && $ownDoctorId > 0): ?>
-            <a href="<?= e(url('modules/consultations/form.php?patient_id=' . (int) $patient['id'])) ?>" class="btn btn-primary btn-sm">
+            <a href="<?= e(url($doctorConsultHref)) ?>" class="btn btn-primary btn-sm">
                 <i class="bi bi-clipboard2-pulse me-1"></i>Start Consultation
             </a>
             <a href="<?= e(url('modules/prescriptions/create.php?patient_id=' . (int) $patient['id'])) ?>" class="btn btn-outline-primary btn-sm">
@@ -151,7 +157,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
     </div>
 
     <div class="col-lg-8">
-        <div class="card-clean p-4">
+        <div class="card-clean p-4" id="visit-history">
             <div class="d-flex justify-content-between align-items-center mb-3">
                 <h3 class="h6 fw-bold mb-0"><i class="bi bi-calendar2-week me-2 text-primary-teal"></i>Appointment &amp; Walk-In History</h3>
                 <span class="badge badge-neutral"><?= e((string) count($visits)) ?> visits</span>
@@ -260,7 +266,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     <div class="d-flex gap-2 no-print">
                         <a href="<?= e(url('modules/consultations/index.php?patient_id=' . (int) $patient['id'])) ?>" class="btn btn-outline-secondary btn-sm">Filter All</a>
                         <?php if ($isDoctorUser && $ownDoctorId > 0): ?>
-                            <a href="<?= e(url('modules/consultations/form.php?patient_id=' . (int) $patient['id'])) ?>" class="btn btn-primary btn-sm">Start Consultation</a>
+                            <a href="<?= e(url($doctorConsultHref)) ?>" class="btn btn-primary btn-sm">Start Consultation</a>
                         <?php endif; ?>
                     </div>
                 </div>

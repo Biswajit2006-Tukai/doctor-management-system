@@ -12,15 +12,35 @@ if (!$doctorProfile) {
     redirect('dashboards/doctor.php');
 }
 
-$ownDoctorId    = (int) $doctorProfile['id'];
-$consultationId = isset($_GET['id']) ? (int) $_GET['id'] : 0;
-$appointmentId  = isset($_GET['appointment_id']) ? (int) $_GET['appointment_id'] : 0;
-$patientId      = isset($_GET['patient_id']) ? (int) $_GET['patient_id'] : 0;
+$ownDoctorId        = (int) $doctorProfile['id'];
+$hasConsultIdParam  = array_key_exists('id', $_GET);
+$hasApptIdParam     = array_key_exists('appointment_id', $_GET);
+$hasPatientIdParam  = array_key_exists('patient_id', $_GET);
+$consultationId     = $hasConsultIdParam ? (int) $_GET['id'] : 0;
+$appointmentId      = $hasApptIdParam ? (int) $_GET['appointment_id'] : 0;
+$patientId          = $hasPatientIdParam ? (int) $_GET['patient_id'] : 0;
+$requestedPatientId = $patientId;
 
-$consultation = null;
-$appointment  = null;
-$patient      = null;
-$errors       = [];
+if (!is_post()) {
+    if ($hasConsultIdParam && $consultationId <= 0) {
+        set_flash('danger', 'Invalid consultation ID specified.');
+        redirect('modules/consultations/index.php');
+    }
+    if ($hasApptIdParam && $appointmentId <= 0) {
+        set_flash('danger', 'Invalid appointment ID specified.');
+        redirect('modules/consultations/index.php');
+    }
+    if ($hasPatientIdParam && $patientId <= 0) {
+        set_flash('danger', 'Invalid patient ID specified. Please choose a valid assigned patient.');
+        redirect('modules/consultations/index.php');
+    }
+}
+
+$consultation  = null;
+$appointment   = null;
+$patient       = null;
+$errors        = [];
+$resumedNotice = null;
 
 // 1. Load existing consultation if editing
 if ($consultationId > 0) {
@@ -35,6 +55,10 @@ if ($consultationId > 0) {
     if ((int) $consultation['doctor_id'] !== $ownDoctorId) {
         log_audit((int) $currentUser['id'], 'access_denied', 'consultation', $consultationId, 'Doctor attempted to access another doctor consultation');
         redirect('unauthorized.php');
+    }
+    if ($requestedPatientId > 0 && (int) $consultation['patient_id'] !== $requestedPatientId) {
+        set_flash('danger', 'Consultation does not belong to the requested patient.');
+        redirect('modules/consultations/index.php');
     }
 
     $patientId     = (int) $consultation['patient_id'];
@@ -55,6 +79,10 @@ if ($appointmentId > 0) {
         log_audit((int) $currentUser['id'], 'access_denied', 'appointment_consultation', $appointmentId, 'Doctor attempted to start consultation for another doctor appointment');
         redirect('unauthorized.php');
     }
+    if ($requestedPatientId > 0 && (int) $appointment['patient_id'] !== $requestedPatientId) {
+        set_flash('danger', 'Selected appointment does not belong to the requested patient.');
+        redirect('modules/consultations/index.php');
+    }
 
     $patientId = (int) $appointment['patient_id'];
 
@@ -65,6 +93,9 @@ if ($appointmentId > 0) {
         if ($existingForAppt) {
             $consultation   = $existingForAppt;
             $consultationId = (int) $existingForAppt['id'];
+        } elseif (in_array($appointment['status'], ['cancelled', 'no_show'], true)) {
+            set_flash('warning', 'Cannot start a consultation for a ' . appointment_status_meta($appointment['status'])['label'] . ' appointment.');
+            redirect('modules/consultations/index.php');
         }
     }
 }
@@ -122,18 +153,52 @@ if (is_post()) {
 
 // 4. Load patient if selected & enforce doctor patient ownership
 if ($patientId > 0) {
-    if ($appointment === null && $consultation === null && !doctor_owns_patient($pdo, $ownDoctorId, $patientId)) {
-        log_audit((int) $currentUser['id'], 'access_denied', 'patient_consultation', $patientId, 'Doctor attempted consultation for unassigned patient');
-        redirect('unauthorized.php');
-    }
-
     $pStmt = $pdo->prepare('SELECT * FROM patients WHERE id = ? LIMIT 1');
     $pStmt->execute([$patientId]);
     $patient = $pStmt->fetch() ?: null;
 
     if (!$patient) {
-        set_flash('warning', 'Patient record not found.');
+        set_flash('danger', 'Patient record not found.');
         redirect('modules/consultations/index.php');
+    }
+
+    if ($appointment === null && $consultation === null && !doctor_owns_patient($pdo, $ownDoctorId, $patientId)) {
+        log_audit((int) $currentUser['id'], 'access_denied', 'patient_consultation', $patientId, 'Doctor attempted consultation for unassigned patient');
+        redirect('unauthorized.php');
+    }
+
+    // Resolve any existing in-progress consultation or open appointment when navigated via patient_id
+    if (!is_post() && $consultation === null && $appointment === null) {
+        $ctx = resolve_doctor_patient_consultation_context($pdo, $ownDoctorId, $patientId);
+        if ($ctx['consultation_id'] !== null) {
+            $resStmt = $pdo->prepare('SELECT * FROM consultations WHERE id = ? AND doctor_id = ? LIMIT 1');
+            $resStmt->execute([$ctx['consultation_id'], $ownDoctorId]);
+            $resumedCon = $resStmt->fetch() ?: null;
+            if ($resumedCon) {
+                $consultation   = $resumedCon;
+                $consultationId = (int) $resumedCon['id'];
+                $appointmentId  = !empty($resumedCon['appointment_id']) ? (int) $resumedCon['appointment_id'] : 0;
+                if ($appointmentId > 0) {
+                    $aStmt2 = $pdo->prepare('SELECT * FROM appointments WHERE id = ? AND doctor_id = ? LIMIT 1');
+                    $aStmt2->execute([$appointmentId, $ownDoctorId]);
+                    $appointment = $aStmt2->fetch() ?: null;
+                }
+                $resumedNotice = sprintf(
+                    'Resumed your in-progress consultation %s for %s %s.',
+                    $resumedCon['consultation_number'] ?: ('#' . $consultationId),
+                    $patient['first_name'],
+                    $patient['last_name']
+                );
+            }
+        } elseif ($ctx['appointment_id'] !== null) {
+            $aStmt2 = $pdo->prepare('SELECT * FROM appointments WHERE id = ? AND doctor_id = ? LIMIT 1');
+            $aStmt2->execute([$ctx['appointment_id'], $ownDoctorId]);
+            $linkedAppt = $aStmt2->fetch() ?: null;
+            if ($linkedAppt) {
+                $appointment   = $linkedAppt;
+                $appointmentId = (int) $linkedAppt['id'];
+            }
+        }
     }
 }
 
@@ -200,6 +265,10 @@ require_once __DIR__ . '/../../includes/sidebar.php';
         <?php endif; ?>
     </div>
 </div>
+
+<?php if ($resumedNotice !== null): ?>
+    <div class="alert alert-info small"><i class="bi bi-info-circle-fill me-2"></i><?= e($resumedNotice) ?></div>
+<?php endif; ?>
 
 <?php foreach ($errors as $err): ?>
     <div class="alert alert-danger small"><i class="bi bi-exclamation-triangle-fill me-2"></i><?= e($err) ?></div>

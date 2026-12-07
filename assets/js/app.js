@@ -238,4 +238,30 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }, 6000);
     });
+
+    // Patient Directory "View All" dropdown UX & row highlight
+    document.querySelectorAll('.patient-actions-dropdown').forEach((dropdownEl) => {
+        const toggleBtn = dropdownEl.querySelector('.patient-actions-toggle');
+        const parentRow = dropdownEl.closest('tr');
+
+        dropdownEl.addEventListener('show.bs.dropdown', () => {
+            if (parentRow) {
+                parentRow.classList.add('dropdown-row-active');
+            }
+        });
+
+        dropdownEl.addEventListener('hidden.bs.dropdown', () => {
+            if (parentRow) {
+                parentRow.classList.remove('dropdown-row-active');
+            }
+        });
+
+        dropdownEl.querySelectorAll('.patient-action-item').forEach((item) => {
+            item.addEventListener('click', () => {
+                if (toggleBtn && window.bootstrap) {
+                    bootstrap.Dropdown.getOrCreateInstance(toggleBtn).hide();
+                }
+            });
+        });
+    });
 });
