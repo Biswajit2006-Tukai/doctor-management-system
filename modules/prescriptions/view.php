@@ -193,7 +193,12 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     <?php foreach ($items as $idx => $item): ?>
                         <tr>
                             <td class="fw-bold text-center"><?= e((string) ($idx + 1)) ?></td>
-                            <td class="fw-semibold"><?= e($item['medication_name']) ?></td>
+                            <td class="fw-semibold">
+                                <?= e($item['medication_name']) ?>
+                                <?php if (!empty($item['strength'])): ?>
+                                    <span class="text-muted fw-normal">(<?= e($item['strength']) ?>)</span>
+                                <?php endif; ?>
+                            </td>
                             <td><?= e($item['dosage']) ?></td>
                             <td><?= e($item['frequency']) ?></td>
                             <td><?= e($item['duration']) ?></td>

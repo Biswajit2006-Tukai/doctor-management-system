@@ -751,10 +751,11 @@ function save_prescription(PDO $pdo, array $data, int $doctorId, int $actorUserI
         return ['ok' => false, 'error' => 'Please select a patient.'];
     }
     if ($followUpDate !== '') {
-        $fdt = DateTimeImmutable::createFromFormat('Y-m-d', $followUpDate);
-        if (!$fdt || $fdt->format('Y-m-d') !== $followUpDate) {
-            return ['ok' => false, 'error' => 'Follow-up date must be a valid YYYY-MM-DD date.'];
+        $fuCheck = validate_followup_date($followUpDate, $nowDt);
+        if (!$fuCheck['ok']) {
+            return ['ok' => false, 'error' => $fuCheck['error'] ?? 'Follow-up date is invalid.'];
         }
+        $followUpDate = (string) $fuCheck['date'];
     }
     if (!is_array($itemsInput) || empty($itemsInput)) {
         return ['ok' => false, 'error' => 'Please add at least one medicine to the prescription.'];
@@ -766,33 +767,49 @@ function save_prescription(PDO $pdo, array $data, int $doctorId, int $actorUserI
         if (!is_array($item)) {
             continue;
         }
-        $medName   = trim((string) ($item['medication_name'] ?? ''));
-        $dosage    = trim((string) ($item['dosage'] ?? ''));
-        $frequency = trim((string) ($item['frequency'] ?? ''));
-        $duration  = trim((string) ($item['duration'] ?? ''));
-        $quantity  = trim((string) ($item['quantity'] ?? ''));
+        $medName   = normalize_medicine_field((string) ($item['medication_name'] ?? ''));
+        $strength  = normalize_medicine_field((string) ($item['strength'] ?? ''));
+        $dosage    = normalize_medicine_field((string) ($item['dosage'] ?? ''));
+        $frequency = normalize_medicine_field((string) ($item['frequency'] ?? ''));
+        $durRaw    = normalize_medicine_field((string) ($item['duration'] ?? ''));
+        $durValRaw = trim((string) ($item['duration_value'] ?? ''));
+        $qtyRaw    = normalize_medicine_field((string) ($item['quantity'] ?? ''));
+        $qtyValRaw = trim((string) ($item['quantity_value'] ?? ''));
         $food      = trim((string) ($item['food_instruction'] ?? 'after_food'));
         $inst      = trim((string) ($item['instructions'] ?? ''));
+        $saveToLib = !empty($item['save_to_library']);
 
         // Skip completely blank trailing rows
-        if ($medName === '' && $dosage === '' && $frequency === '' && $duration === '' && $quantity === '' && $inst === '') {
+        if ($medName === '' && $strength === '' && $dosage === '' && $frequency === '' && $durRaw === '' && $durValRaw === '' && $qtyRaw === '' && $qtyValRaw === '' && $inst === '') {
             continue;
         }
-        if ($medName === '' || $dosage === '' || $frequency === '' || $duration === '') {
+        if ($medName === '' || $dosage === '' || $frequency === '') {
             return ['ok' => false, 'error' => sprintf('Medicine row #%d requires medicine name, dosage, frequency, and duration.', $idx + 1)];
         }
+
+        $durResolved = resolve_duration_input($item);
+        if (!$durResolved['ok']) {
+            return ['ok' => false, 'error' => sprintf('Medicine row #%d: %s', $idx + 1, $durResolved['error'] ?? 'Invalid duration.')];
+        }
+        $qtyResolved = resolve_quantity_input($item);
+        if (!$qtyResolved['ok']) {
+            return ['ok' => false, 'error' => sprintf('Medicine row #%d: %s', $idx + 1, $qtyResolved['error'] ?? 'Invalid quantity.')];
+        }
+
         if (!in_array($food, $allowedFood, true)) {
             $food = 'after_food';
         }
 
         $cleanItems[] = [
             'medication_name'  => mb_substr($medName, 0, 150),
+            'strength'         => $strength !== '' ? mb_substr($strength, 0, 60) : null,
             'dosage'           => mb_substr($dosage, 0, 80),
             'frequency'        => mb_substr($frequency, 0, 80),
-            'duration'         => mb_substr($duration, 0, 80),
-            'quantity'         => $quantity !== '' ? mb_substr($quantity, 0, 40) : null,
+            'duration'         => mb_substr((string) $durResolved['text'], 0, 80),
+            'quantity'         => $qtyResolved['text'] !== null ? mb_substr((string) $qtyResolved['text'], 0, 40) : null,
             'food_instruction' => $food,
             'instructions'     => $inst !== '' ? mb_substr($inst, 0, 255) : null,
+            'save_to_library'  => $saveToLib,
         ];
     }
 
@@ -983,13 +1000,27 @@ function save_prescription(PDO $pdo, array $data, int $doctorId, int $actorUserI
 
         $itemIns = $pdo->prepare(
             'INSERT INTO prescription_items
-             (prescription_id, medication_name, dosage, frequency, duration, quantity, food_instruction, instructions)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+             (prescription_id, medication_name, strength, dosage, frequency, duration, quantity, food_instruction, instructions)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
+        $librarySavedCount      = 0;
+        $librarySkippedDupNames = [];
+        $libDupCheckStmt        = $pdo->prepare(
+            'SELECT id FROM doctor_medicine_library
+             WHERE doctor_id = ? AND LOWER(medicine_name) = LOWER(?) AND LOWER(strength) = LOWER(?)
+             LIMIT 1'
+        );
+        $libInsertStmt          = $pdo->prepare(
+            'INSERT INTO doctor_medicine_library
+             (doctor_id, medicine_name, strength, dosage, frequency, duration, quantity, food_instruction, special_instructions)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        );
+
         foreach ($cleanItems as $ci) {
             $itemIns->execute([
                 $savedId,
                 $ci['medication_name'],
+                $ci['strength'],
                 $ci['dosage'],
                 $ci['frequency'],
                 $ci['duration'],
@@ -997,6 +1028,27 @@ function save_prescription(PDO $pdo, array $data, int $doctorId, int $actorUserI
                 $ci['food_instruction'],
                 $ci['instructions'],
             ]);
+
+            if (!empty($ci['save_to_library'])) {
+                $libStrength = (string) ($ci['strength'] ?? '');
+                $libDupCheckStmt->execute([$doctorId, $ci['medication_name'], $libStrength]);
+                if ($libDupCheckStmt->fetchColumn()) {
+                    $librarySkippedDupNames[] = $ci['medication_name'] . ($libStrength !== '' ? ' (' . $libStrength . ')' : '');
+                } else {
+                    $libInsertStmt->execute([
+                        $doctorId,
+                        $ci['medication_name'],
+                        $libStrength,
+                        $ci['dosage'],
+                        $ci['frequency'],
+                        $ci['duration'],
+                        $ci['quantity'],
+                        $ci['food_instruction'],
+                        $ci['instructions'],
+                    ]);
+                    $librarySavedCount++;
+                }
+            }
         }
 
         // Persist signature preference on doctor profile if changed
@@ -1013,11 +1065,23 @@ function save_prescription(PDO $pdo, array $data, int $doctorId, int $actorUserI
             sprintf('%s (%d medicines) for %s %s (%s)', $rxNumber, count($cleanItems), $patient['first_name'], $patient['last_name'], $patient['patient_code'])
         );
 
+        if ($librarySavedCount > 0) {
+            log_audit(
+                $actorUserId,
+                'medicine_library_saved_from_rx',
+                'prescription',
+                $savedId,
+                sprintf('Saved %d medicine template(s) while issuing %s', $librarySavedCount, $rxNumber)
+            );
+        }
+
         return [
-            'ok'                  => true,
-            'id'                  => $savedId,
-            'prescription_number' => $rxNumber,
-            'updated'             => $isUpdate,
+            'ok'                         => true,
+            'id'                         => $savedId,
+            'prescription_number'        => $rxNumber,
+            'updated'                    => $isUpdate,
+            'library_saved_count'        => $librarySavedCount,
+            'library_skipped_duplicates' => $librarySkippedDupNames,
         ];
     } catch (PDOException $e) {
         if ($pdo->inTransaction()) {
@@ -1025,5 +1089,742 @@ function save_prescription(PDO $pdo, array $data, int $doctorId, int $actorUserI
         }
         app_log_error('SAVE_PRESCRIPTION', $e);
         return ['ok' => false, 'error' => 'Unable to save prescription due to a database error.'];
+    }
+}
+
+/**
+ * Returns supported duration units.
+ *
+ * @return array<string, string>
+ */
+function duration_unit_options(): array
+{
+    return [
+        'days'   => 'Days',
+        'weeks'  => 'Weeks',
+        'months' => 'Months',
+        'years'  => 'Years',
+    ];
+}
+
+/**
+ * Normalizes a duration unit alias into 'days', 'weeks', 'months', or 'years'.
+ */
+function normalize_duration_unit(?string $unit): string
+{
+    $u = strtolower(trim((string) $unit));
+    return match ($u) {
+        'w', 'wk', 'wks', 'week', 'weeks'     => 'weeks',
+        'm', 'mo', 'mos', 'month', 'months'   => 'months',
+        'y', 'yr', 'yrs', 'year', 'years'     => 'years',
+        default                                => 'days',
+    };
+}
+
+/**
+ * Formats a positive integer duration value and unit into a clean label (e.g. "5 days", "1 week", "2 years").
+ */
+function format_duration_value(int $value, string $unit): string
+{
+    $normUnit = normalize_duration_unit($unit);
+    $singular = match ($normUnit) {
+        'weeks'  => 'week',
+        'months' => 'month',
+        'years'  => 'year',
+        default  => 'day',
+    };
+    return $value . ' ' . ($value === 1 ? $singular : $normUnit);
+}
+
+/**
+ * Computes approximate day count for display purposes only (never used to auto-set quantity).
+ */
+function duration_equivalent_days(?int $value, string $unit): ?int
+{
+    if ($value === null || $value <= 0) {
+        return null;
+    }
+    return match (normalize_duration_unit($unit)) {
+        'weeks'  => $value * 7,
+        'months' => $value * 30,
+        'years'  => $value * 365,
+        default  => $value,
+    };
+}
+
+/**
+ * Parses a stored duration string (e.g. "2 weeks", "5 days", "1 year", or legacy text) into structured parts.
+ *
+ * @return array{value: ?int, unit: string, text: string, is_custom_text: bool, equivalent_days: ?int}
+ */
+function parse_duration_parts(?string $raw): array
+{
+    $clean = normalize_medicine_field($raw);
+    if ($clean === '') {
+        return [
+            'value'           => null,
+            'unit'            => 'days',
+            'text'            => '',
+            'is_custom_text'  => false,
+            'equivalent_days' => null,
+        ];
+    }
+
+    if (preg_match('/^(\d{1,3})\s*(days?|d|weeks?|wks?|w|months?|mos?|mo|m|years?|yrs?|y)?$/i', $clean, $m)) {
+        $val = (int) $m[1];
+        if ($val > 0) {
+            $unit = isset($m[2]) && $m[2] !== '' ? normalize_duration_unit($m[2]) : 'days';
+            return [
+                'value'           => $val,
+                'unit'            => $unit,
+                'text'            => format_duration_value($val, $unit),
+                'is_custom_text'  => false,
+                'equivalent_days' => duration_equivalent_days($val, $unit),
+            ];
+        }
+    }
+
+    return [
+        'value'           => null,
+        'unit'            => 'days',
+        'text'            => $clean,
+        'is_custom_text'  => true,
+        'equivalent_days' => null,
+    ];
+}
+
+/**
+ * Resolves duration from structured UI fields (duration_value + duration_unit) or fallback duration string.
+ *
+ * @return array{ok: bool, text?: string, error?: string}
+ */
+function resolve_duration_input(array $item): array
+{
+    if (array_key_exists('duration_value', $item)) {
+        $rawVal = trim((string) $item['duration_value']);
+        if ($rawVal !== '') {
+            if (!preg_match('/^\d+$/', $rawVal)) {
+                return ['ok' => false, 'error' => 'Duration must be a positive whole number.'];
+            }
+            $num = (int) $rawVal;
+            if ($num < 1 || $num > 999) {
+                return ['ok' => false, 'error' => 'Duration must be between 1 and 999.'];
+            }
+            $unit = normalize_duration_unit((string) ($item['duration_unit'] ?? 'days'));
+            return ['ok' => true, 'text' => format_duration_value($num, $unit)];
+        }
+    }
+
+    $rawDuration = normalize_medicine_field((string) ($item['duration'] ?? ''));
+    if ($rawDuration === '') {
+        return ['ok' => false, 'error' => 'Duration is required.'];
+    }
+    $parsed = parse_duration_parts($rawDuration);
+    return ['ok' => true, 'text' => $parsed['text']];
+}
+
+/**
+ * Returns quick quantity suggestions for the prescription form.
+ *
+ * @return array<int, int>
+ */
+function quantity_quick_presets(): array
+{
+    return [5, 6, 10, 12, 14, 15, 20, 30, 60];
+}
+
+/**
+ * Returns supported quantity units.
+ *
+ * @return array<string, string>
+ */
+function quantity_unit_options(): array
+{
+    return [
+        'tablets'  => 'Tablets',
+        'capsules' => 'Capsules',
+        'ml'       => 'ml',
+        'drops'    => 'Drops',
+        'bottles'  => 'Bottles',
+        'sachets'  => 'Sachets',
+        'units'    => 'Units',
+    ];
+}
+
+/**
+ * Normalizes a quantity unit alias into a canonical key from quantity_unit_options().
+ */
+function normalize_quantity_unit(?string $unit): string
+{
+    $u = strtolower(trim((string) $unit));
+    return match ($u) {
+        'tab', 'tabs', 'tablet', 'tablets'        => 'tablets',
+        'cap', 'caps', 'capsule', 'capsules'      => 'capsules',
+        'ml', 'mls', 'milliliter', 'milliliters'  => 'ml',
+        'drop', 'drops', 'gtt', 'gtts'            => 'drops',
+        'bottle', 'bottles', 'btl', 'btls'        => 'bottles',
+        'sachet', 'sachets', 'pack', 'packs'      => 'sachets',
+        'unit', 'units', 'u'                      => 'units',
+        default                                   => 'tablets',
+    };
+}
+
+/**
+ * Formats a positive numeric quantity and canonical unit (e.g. "10 Tablets", "100 ml").
+ */
+function format_quantity_value(string $numericValue, string $unit): string
+{
+    $numStr = trim($numericValue);
+    if (str_contains($numStr, '.')) {
+        $numStr = rtrim(rtrim($numStr, '0'), '.');
+    }
+    if ($numStr === '') {
+        $numStr = $numericValue;
+    }
+    $isOne    = ((float) $numericValue) === 1.0;
+    $normUnit = normalize_quantity_unit($unit);
+    $label    = match ($normUnit) {
+        'tablets'  => $isOne ? 'Tablet' : 'Tablets',
+        'capsules' => $isOne ? 'Capsule' : 'Capsules',
+        'ml'       => 'ml',
+        'drops'    => $isOne ? 'Drop' : 'Drops',
+        'bottles'  => $isOne ? 'Bottle' : 'Bottles',
+        'sachets'  => $isOne ? 'Sachet' : 'Sachets',
+        'units'    => $isOne ? 'Unit' : 'Units',
+        default    => 'Tablets',
+    };
+    return $numStr . ' ' . $label;
+}
+
+/**
+ * Parses a stored quantity string (e.g. "10 tabs", "100 ml", "2 Bottles") into structured parts.
+ *
+ * @return array{value: ?string, unit: string, text: string, is_custom_text: bool}
+ */
+function parse_quantity_parts(?string $raw): array
+{
+    $clean = normalize_medicine_field($raw);
+    if ($clean === '') {
+        return [
+            'value'          => null,
+            'unit'           => 'tablets',
+            'text'           => '',
+            'is_custom_text' => false,
+        ];
+    }
+
+    if (preg_match('/^(\d+(?:\.\d{1,2})?)\s*(tabs?|tablets?|caps?|capsules?|mls?|milliliters?|drops?|gtts?|bottles?|btls?|sachets?|packs?|units?|u)?$/i', $clean, $m)) {
+        $numFloat = (float) $m[1];
+        if ($numFloat > 0) {
+            $unit = isset($m[2]) && $m[2] !== '' ? normalize_quantity_unit($m[2]) : 'tablets';
+            return [
+                'value'          => $m[1],
+                'unit'           => $unit,
+                'text'           => format_quantity_value($m[1], $unit),
+                'is_custom_text' => false,
+            ];
+        }
+    }
+
+    return [
+        'value'          => null,
+        'unit'           => 'tablets',
+        'text'           => $clean,
+        'is_custom_text' => true,
+    ];
+}
+
+/**
+ * Resolves optional quantity from structured UI fields (quantity_value + quantity_unit) or fallback string.
+ * Never infers quantity from duration.
+ *
+ * @return array{ok: bool, text: ?string, error?: string}
+ */
+function resolve_quantity_input(array $item): array
+{
+    if (array_key_exists('quantity_value', $item)) {
+        $rawVal = trim((string) $item['quantity_value']);
+        if ($rawVal !== '') {
+            if (!preg_match('/^\d+(?:\.\d{1,2})?$/', $rawVal)) {
+                return ['ok' => false, 'error' => 'Quantity must be a positive number.'];
+            }
+            $numFloat = (float) $rawVal;
+            if ($numFloat <= 0 || $numFloat > 99999) {
+                return ['ok' => false, 'error' => 'Quantity must be greater than 0 and at most 99999.'];
+            }
+            $unit = normalize_quantity_unit((string) ($item['quantity_unit'] ?? 'tablets'));
+            return ['ok' => true, 'text' => format_quantity_value($rawVal, $unit)];
+        }
+        $fallback = normalize_medicine_field((string) ($item['quantity'] ?? ''));
+        if ($fallback === '') {
+            return ['ok' => true, 'text' => null];
+        }
+        $parsed = parse_quantity_parts($fallback);
+        return ['ok' => true, 'text' => $parsed['is_custom_text'] ? $fallback : null];
+    }
+
+    $rawQty = normalize_medicine_field((string) ($item['quantity'] ?? ''));
+    return ['ok' => true, 'text' => $rawQty !== '' ? $rawQty : null];
+}
+
+/**
+ * Adds calendar months with end-of-month clamping (e.g. Jan 31 + 1 month => Feb 28/29).
+ */
+function add_calendar_months(DateTimeImmutable $date, int $months): DateTimeImmutable
+{
+    $year  = (int) $date->format('Y');
+    $month = (int) $date->format('n');
+    $day   = (int) $date->format('j');
+
+    $totalMonths = ($year * 12) + ($month - 1) + $months;
+    $targetYear  = intdiv($totalMonths, 12);
+    $targetMonth = ($totalMonths % 12) + 1;
+    if ($targetMonth <= 0) {
+        $targetMonth += 12;
+        $targetYear--;
+    }
+
+    $firstOfTarget = $date->setDate($targetYear, $targetMonth, 1);
+    $daysInTarget  = (int) $firstOfTarget->format('t');
+    $clampedDay    = min($day, $daysInTarget);
+
+    return $date->setDate($targetYear, $targetMonth, $clampedDay);
+}
+
+/**
+ * Returns quick follow-up date presets and their resolved YYYY-MM-DD dates in APP_TIMEZONE.
+ *
+ * @return array<int, array{key: string, label: string, date: string}>
+ */
+function followup_quick_presets(?DateTimeInterface $baseDate = null): array
+{
+    $tz   = app_timezone();
+    $base = $baseDate !== null
+        ? DateTimeImmutable::createFromInterface($baseDate)->setTimezone($tz)
+        : new DateTimeImmutable('now', $tz);
+    $base = $base->setTime(0, 0, 0);
+
+    $specs = [
+        ['key' => '3d',  'label' => '3 Days',  'days' => 3],
+        ['key' => '5d',  'label' => '5 Days',  'days' => 5],
+        ['key' => '7d',  'label' => '7 Days',  'days' => 7],
+        ['key' => '10d', 'label' => '10 Days', 'days' => 10],
+        ['key' => '14d', 'label' => '14 Days', 'days' => 14],
+        ['key' => '1m',  'label' => '1 Month', 'months' => 1],
+    ];
+
+    $out = [];
+    foreach ($specs as $spec) {
+        if (isset($spec['days'])) {
+            $dt = $base->add(new DateInterval('P' . $spec['days'] . 'D'));
+        } else {
+            $dt = add_calendar_months($base, (int) $spec['months']);
+        }
+        $out[] = [
+            'key'   => $spec['key'],
+            'label' => $spec['label'],
+            'date'  => $dt->format('Y-m-d'),
+        ];
+    }
+
+    return $out;
+}
+
+/**
+ * Validates a follow-up YYYY-MM-DD date in APP_TIMEZONE (calendar validity and optional minimum date).
+ *
+ * @return array{ok: bool, date: ?string, error?: string}
+ */
+function validate_followup_date(string $rawDate, ?DateTimeInterface $minDate = null): array
+{
+    $clean = trim($rawDate);
+    if ($clean === '') {
+        return ['ok' => true, 'date' => null];
+    }
+
+    $tz  = app_timezone();
+    $fdt = DateTimeImmutable::createFromFormat('!Y-m-d', $clean, $tz);
+    if (!$fdt || $fdt->format('Y-m-d') !== $clean) {
+        return ['ok' => false, 'date' => null, 'error' => 'Follow-up date must be a valid YYYY-MM-DD calendar date.'];
+    }
+
+    if ($minDate !== null) {
+        $minDay = DateTimeImmutable::createFromInterface($minDate)->setTimezone($tz)->format('Y-m-d');
+        if ($clean < $minDay) {
+            return ['ok' => false, 'date' => null, 'error' => sprintf('Follow-up date cannot be earlier than %s.', $minDay)];
+        }
+    }
+
+    return ['ok' => true, 'date' => $clean];
+}
+
+/**
+ * Normalizes spacing in medicine text fields for clean storage and duplicate checks.
+ */
+function normalize_medicine_field(?string $value): string
+{
+    $trimmed = trim((string) $value);
+    if ($trimmed === '') {
+        return '';
+    }
+    return preg_replace('/\s+/u', ' ', $trimmed) ?? $trimmed;
+}
+
+/**
+ * Formats a single medicine library row for JSON/UI consumption.
+ *
+ * @param array<string, mixed> $row
+ * @return array<string, mixed>
+ */
+function format_medicine_library_row(array $row): array
+{
+    $foodCode = (string) ($row['food_instruction'] ?? 'after_food');
+    $durParts = parse_duration_parts((string) ($row['duration'] ?? ''));
+    $qtyParts = parse_quantity_parts((string) ($row['quantity'] ?? ''));
+
+    return [
+        'id'                       => (int) $row['id'],
+        'doctor_id'                => (int) $row['doctor_id'],
+        'medicine_name'            => (string) $row['medicine_name'],
+        'strength'                 => (string) ($row['strength'] ?? ''),
+        'dosage'                   => (string) $row['dosage'],
+        'frequency'                => (string) $row['frequency'],
+        'duration'                 => (string) $row['duration'],
+        'duration_value'           => $durParts['value'],
+        'duration_unit'            => $durParts['unit'],
+        'duration_is_custom'       => $durParts['is_custom_text'],
+        'duration_equivalent_days' => $durParts['equivalent_days'],
+        'quantity'                 => (string) ($row['quantity'] ?? ''),
+        'quantity_value'           => $qtyParts['value'],
+        'quantity_unit'            => $qtyParts['unit'],
+        'quantity_is_custom'       => $qtyParts['is_custom_text'],
+        'food_instruction'         => $foodCode,
+        'food_label'               => food_instruction_label($foodCode),
+        'special_instructions'     => (string) ($row['special_instructions'] ?? ''),
+        'created_at'               => (string) ($row['created_at'] ?? ''),
+        'updated_at'               => (string) ($row['updated_at'] ?? ''),
+    ];
+}
+
+/**
+ * Counts a doctor's saved medicine templates matching an optional search query.
+ */
+function count_doctor_medicine_library(PDO $pdo, int $doctorId, string $search = ''): int
+{
+    if ($doctorId <= 0) {
+        return 0;
+    }
+
+    $sql    = 'SELECT COUNT(*) FROM doctor_medicine_library WHERE doctor_id = ?';
+    $params = [$doctorId];
+
+    $cleanSearch = normalize_medicine_field($search);
+    if ($cleanSearch !== '') {
+        $like     = '%' . $cleanSearch . '%';
+        $sql     .= ' AND (medicine_name LIKE ? OR strength LIKE ? OR dosage LIKE ? OR frequency LIKE ? OR special_instructions LIKE ?)';
+        $params[] = $like;
+        $params[] = $like;
+        $params[] = $like;
+        $params[] = $like;
+        $params[] = $like;
+    }
+
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    return (int) $stmt->fetchColumn();
+}
+
+/**
+ * Searches/lists saved medicine templates owned exclusively by the given doctor.
+ *
+ * @return array<int, array<string, mixed>>
+ */
+function get_doctor_medicine_library(
+    PDO $pdo,
+    int $doctorId,
+    string $search = '',
+    int $limit = 50,
+    int $offset = 0
+): array {
+    if ($doctorId <= 0) {
+        return [];
+    }
+
+    $limit  = max(1, min(200, $limit));
+    $offset = max(0, $offset);
+
+    $cleanSearch = normalize_medicine_field($search);
+    if ($cleanSearch !== '') {
+        $like   = '%' . $cleanSearch . '%';
+        $prefix = $cleanSearch . '%';
+        $stmt   = $pdo->prepare(
+            "SELECT *
+             FROM doctor_medicine_library
+             WHERE doctor_id = ?
+               AND (medicine_name LIKE ? OR strength LIKE ? OR dosage LIKE ? OR frequency LIKE ? OR special_instructions LIKE ?)
+             ORDER BY
+               CASE WHEN medicine_name LIKE ? THEN 0 ELSE 1 END ASC,
+               medicine_name ASC,
+               strength ASC,
+               id ASC
+             LIMIT $limit OFFSET $offset"
+        );
+        $stmt->execute([$doctorId, $like, $like, $like, $like, $like, $prefix]);
+    } else {
+        $stmt = $pdo->prepare(
+            "SELECT *
+             FROM doctor_medicine_library
+             WHERE doctor_id = ?
+             ORDER BY medicine_name ASC, strength ASC, id ASC
+             LIMIT $limit OFFSET $offset"
+        );
+        $stmt->execute([$doctorId]);
+    }
+
+    return array_map('format_medicine_library_row', $stmt->fetchAll());
+}
+
+/**
+ * Fetches a single medicine template owned by the specified doctor (enforces doctor ownership).
+ *
+ * @return array<string, mixed>|null
+ */
+function get_doctor_medicine_template(PDO $pdo, int $doctorId, int $templateId): ?array
+{
+    if ($doctorId <= 0 || $templateId <= 0) {
+        return null;
+    }
+
+    $stmt = $pdo->prepare(
+        'SELECT * FROM doctor_medicine_library WHERE id = ? AND doctor_id = ? LIMIT 1'
+    );
+    $stmt->execute([$templateId, $doctorId]);
+    $row = $stmt->fetch();
+    return $row ? format_medicine_library_row($row) : null;
+}
+
+/**
+ * Creates or updates a medicine template in a doctor's personal library with duplicate protection.
+ *
+ * @return array{ok: bool, id?: int, updated?: bool, duplicate?: bool, existing_id?: int, template?: array<string, mixed>, error?: string}
+ */
+function save_doctor_medicine_template(PDO $pdo, array $data, int $doctorId, int $actorUserId): array
+{
+    if ($doctorId <= 0) {
+        return ['ok' => false, 'error' => 'Doctor profile is required to manage a medicine library.'];
+    }
+
+    $templateId          = (int) ($data['template_id'] ?? ($data['id'] ?? 0));
+    $medicineName        = normalize_medicine_field((string) ($data['medicine_name'] ?? ($data['medication_name'] ?? '')));
+    $strength            = normalize_medicine_field((string) ($data['strength'] ?? ''));
+    $dosage              = normalize_medicine_field((string) ($data['dosage'] ?? ''));
+    $frequency           = normalize_medicine_field((string) ($data['frequency'] ?? ''));
+    $durResolved         = resolve_duration_input($data);
+    $qtyResolved         = resolve_quantity_input($data);
+    $foodInstruction     = trim((string) ($data['food_instruction'] ?? 'after_food'));
+    $specialInstructions = trim((string) ($data['special_instructions'] ?? ($data['instructions'] ?? '')));
+
+    if ($medicineName === '' || mb_strlen($medicineName) > 150) {
+        return ['ok' => false, 'error' => 'Medicine name is required (maximum 150 characters).'];
+    }
+    if (mb_strlen($strength) > 60) {
+        return ['ok' => false, 'error' => 'Strength must be 60 characters or fewer.'];
+    }
+    if ($dosage === '' || mb_strlen($dosage) > 80) {
+        return ['ok' => false, 'error' => 'Dosage is required (maximum 80 characters).'];
+    }
+    if ($frequency === '' || mb_strlen($frequency) > 80) {
+        return ['ok' => false, 'error' => 'Frequency is required (maximum 80 characters).'];
+    }
+    if (!$durResolved['ok']) {
+        return ['ok' => false, 'error' => $durResolved['error'] ?? 'Duration is required.'];
+    }
+    $duration = (string) $durResolved['text'];
+    if (mb_strlen($duration) > 80) {
+        return ['ok' => false, 'error' => 'Duration must be 80 characters or fewer.'];
+    }
+    if (!$qtyResolved['ok']) {
+        return ['ok' => false, 'error' => $qtyResolved['error'] ?? 'Quantity is invalid.'];
+    }
+    $quantity = (string) ($qtyResolved['text'] ?? '');
+    if (mb_strlen($quantity) > 40) {
+        return ['ok' => false, 'error' => 'Quantity must be 40 characters or fewer.'];
+    }
+    if (mb_strlen($specialInstructions) > 255) {
+        return ['ok' => false, 'error' => 'Special instructions must be 255 characters or fewer.'];
+    }
+
+    $allowedFood = array_keys(food_instruction_options());
+    if (!in_array($foodInstruction, $allowedFood, true)) {
+        $foodInstruction = 'after_food';
+    }
+
+    $quantityVal     = $quantity !== '' ? $quantity : null;
+    $instructionsVal = $specialInstructions !== '' ? $specialInstructions : null;
+
+    try {
+        if ($templateId > 0) {
+            $ownStmt = $pdo->prepare('SELECT id FROM doctor_medicine_library WHERE id = ? AND doctor_id = ? LIMIT 1');
+            $ownStmt->execute([$templateId, $doctorId]);
+            if (!$ownStmt->fetch()) {
+                return ['ok' => false, 'error' => 'Medicine template not found or access denied.'];
+            }
+
+            $dupStmt = $pdo->prepare(
+                'SELECT id FROM doctor_medicine_library
+                 WHERE doctor_id = ? AND LOWER(medicine_name) = LOWER(?) AND LOWER(strength) = LOWER(?) AND id != ?
+                 LIMIT 1'
+            );
+            $dupStmt->execute([$doctorId, $medicineName, $strength, $templateId]);
+            $dupId = $dupStmt->fetchColumn();
+            if ($dupId) {
+                $label = $medicineName . ($strength !== '' ? ' (' . $strength . ')' : '');
+                return [
+                    'ok'          => false,
+                    'duplicate'   => true,
+                    'existing_id' => (int) $dupId,
+                    'error'       => sprintf('Duplicate entry prevented: "%s" already exists in your medicine library.', $label),
+                ];
+            }
+
+            $updStmt = $pdo->prepare(
+                'UPDATE doctor_medicine_library
+                 SET medicine_name = ?, strength = ?, dosage = ?, frequency = ?, duration = ?,
+                     quantity = ?, food_instruction = ?, special_instructions = ?
+                 WHERE id = ? AND doctor_id = ?'
+            );
+            $updStmt->execute([
+                $medicineName,
+                $strength,
+                $dosage,
+                $frequency,
+                $duration,
+                $quantityVal,
+                $foodInstruction,
+                $instructionsVal,
+                $templateId,
+                $doctorId,
+            ]);
+
+            $savedTemplate = get_doctor_medicine_template($pdo, $doctorId, $templateId);
+            log_audit(
+                $actorUserId,
+                'medicine_template_updated',
+                'doctor_medicine_library',
+                $templateId,
+                sprintf('Updated medicine template: %s%s', $medicineName, $strength !== '' ? ' (' . $strength . ')' : '')
+            );
+
+            return [
+                'ok'       => true,
+                'id'       => $templateId,
+                'updated'  => true,
+                'template' => $savedTemplate,
+            ];
+        }
+
+        $dupStmt = $pdo->prepare(
+            'SELECT id FROM doctor_medicine_library
+             WHERE doctor_id = ? AND LOWER(medicine_name) = LOWER(?) AND LOWER(strength) = LOWER(?)
+             LIMIT 1'
+        );
+        $dupStmt->execute([$doctorId, $medicineName, $strength]);
+        $dupId = $dupStmt->fetchColumn();
+        if ($dupId) {
+            $label = $medicineName . ($strength !== '' ? ' (' . $strength . ')' : '');
+            return [
+                'ok'          => false,
+                'duplicate'   => true,
+                'existing_id' => (int) $dupId,
+                'error'       => sprintf('Duplicate entry prevented: "%s" is already saved in your medicine library.', $label),
+            ];
+        }
+
+        $insStmt = $pdo->prepare(
+            'INSERT INTO doctor_medicine_library
+             (doctor_id, medicine_name, strength, dosage, frequency, duration, quantity, food_instruction, special_instructions)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        );
+        $insStmt->execute([
+            $doctorId,
+            $medicineName,
+            $strength,
+            $dosage,
+            $frequency,
+            $duration,
+            $quantityVal,
+            $foodInstruction,
+            $instructionsVal,
+        ]);
+        $newId         = (int) $pdo->lastInsertId();
+        $savedTemplate = get_doctor_medicine_template($pdo, $doctorId, $newId);
+
+        log_audit(
+            $actorUserId,
+            'medicine_template_created',
+            'doctor_medicine_library',
+            $newId,
+            sprintf('Saved medicine template: %s%s', $medicineName, $strength !== '' ? ' (' . $strength . ')' : '')
+        );
+
+        return [
+            'ok'       => true,
+            'id'       => $newId,
+            'updated'  => false,
+            'template' => $savedTemplate,
+        ];
+    } catch (PDOException $e) {
+        if ((string) $e->getCode() === '23000' || ((int) ($e->errorInfo[1] ?? 0) === 1062)) {
+            $label = $medicineName . ($strength !== '' ? ' (' . $strength . ')' : '');
+            return [
+                'ok'        => false,
+                'duplicate' => true,
+                'error'     => sprintf('Duplicate entry prevented: "%s" is already saved in your medicine library.', $label),
+            ];
+        }
+        app_log_error('SAVE_MEDICINE_TEMPLATE', $e);
+        return ['ok' => false, 'error' => 'Unable to save medicine template due to a database error.'];
+    }
+}
+
+/**
+ * Deletes a medicine template strictly owned by the given doctor.
+ *
+ * @return array{ok: bool, error?: string}
+ */
+function delete_doctor_medicine_template(PDO $pdo, int $doctorId, int $templateId, int $actorUserId): array
+{
+    if ($doctorId <= 0 || $templateId <= 0) {
+        return ['ok' => false, 'error' => 'Invalid medicine template selection.'];
+    }
+
+    try {
+        $existing = get_doctor_medicine_template($pdo, $doctorId, $templateId);
+        if (!$existing) {
+            return ['ok' => false, 'error' => 'Medicine template not found or access denied.'];
+        }
+
+        $delStmt = $pdo->prepare('DELETE FROM doctor_medicine_library WHERE id = ? AND doctor_id = ? LIMIT 1');
+        $delStmt->execute([$templateId, $doctorId]);
+        if ($delStmt->rowCount() === 0) {
+            return ['ok' => false, 'error' => 'Medicine template not found or access denied.'];
+        }
+
+        log_audit(
+            $actorUserId,
+            'medicine_template_deleted',
+            'doctor_medicine_library',
+            $templateId,
+            sprintf(
+                'Deleted medicine template: %s%s',
+                $existing['medicine_name'],
+                $existing['strength'] !== '' ? ' (' . $existing['strength'] . ')' : ''
+            )
+        );
+
+        return ['ok' => true];
+    } catch (PDOException $e) {
+        app_log_error('DELETE_MEDICINE_TEMPLATE', $e);
+        return ['ok' => false, 'error' => 'Unable to delete medicine template due to a database error.'];
     }
 }

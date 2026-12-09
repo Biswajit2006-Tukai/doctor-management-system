@@ -1167,6 +1167,239 @@ body.sidebar-collapsed .app-content-area {
     background-color: var(--dpms-table-hover);
 }
 
+/* ============================================================================
+   Smart Medicine Library & Prescription Autocomplete
+   ============================================================================ */
+.rx-item-row {
+    background-color: var(--dpms-surface-subtle);
+    border-color: var(--dpms-border) !important;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.rx-item-row:focus-within {
+    border-color: var(--dpms-sky) !important;
+    box-shadow: var(--dpms-shadow-sm);
+}
+
+.rx-med-autocomplete {
+    position: relative;
+}
+
+.rx-autocomplete-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    z-index: 1055;
+    max-height: 290px;
+    overflow-y: auto;
+    background-color: var(--dpms-surface-elevated);
+    border: 1px solid var(--dpms-border);
+    border-radius: 0.65rem;
+    box-shadow: var(--dpms-shadow-md);
+    padding: 0.35rem;
+}
+
+.rx-autocomplete-header {
+    padding: 0.35rem 0.6rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--dpms-muted);
+    border-bottom: 1px solid var(--dpms-border);
+    margin-bottom: 0.25rem;
+}
+
+.rx-autocomplete-option {
+    display: block;
+    width: 100%;
+    text-align: left;
+    background: transparent;
+    border: 0;
+    border-radius: 0.45rem;
+    padding: 0.48rem 0.62rem;
+    color: var(--dpms-text);
+    cursor: pointer;
+    transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.rx-autocomplete-option + .rx-autocomplete-option {
+    margin-top: 2px;
+}
+
+.rx-autocomplete-option:hover,
+.rx-autocomplete-option.is-active {
+    background-color: var(--dpms-sky-soft);
+    color: var(--dpms-deep-blue);
+}
+
+[data-theme="dark"] .rx-autocomplete-option:hover,
+[data-theme="dark"] .rx-autocomplete-option.is-active {
+    background-color: rgba(56, 189, 248, 0.22);
+    color: #ffffff;
+}
+
+.rx-autocomplete-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.84rem;
+}
+
+.rx-autocomplete-meta {
+    font-size: 0.74rem;
+    color: var(--dpms-muted);
+    margin-top: 0.15rem;
+}
+
+[data-theme="dark"] .rx-autocomplete-option.is-active .rx-autocomplete-meta {
+    color: #e2e8f0;
+}
+
+@media (max-width: 575.98px) {
+    .rx-row-library-bar {
+        flex-direction: column;
+        align-items: flex-start !important;
+    }
+}
+
+/* Smart Quick-Select Controls (Duration, Quantity, Follow-up Date) */
+.rx-smart-box {
+    background-color: var(--dpms-surface);
+    border-color: var(--dpms-border) !important;
+}
+
+.rx-quick-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+}
+
+.rx-quick-chip {
+    font-size: 0.72rem;
+    font-weight: 600;
+    line-height: 1.2;
+    padding: 0.24rem 0.5rem;
+    border-radius: 999px;
+    border: 1px solid var(--dpms-input-border);
+    background-color: var(--dpms-surface-subtle);
+    color: var(--dpms-text);
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.1s ease;
+}
+
+.rx-quick-chip:hover,
+.rx-quick-chip:focus-visible {
+    background-color: var(--dpms-sky-soft);
+    border-color: var(--dpms-primary);
+    color: var(--dpms-deep-blue);
+}
+
+.rx-quick-chip.is-selected {
+    background: linear-gradient(135deg, #0f4c81, #0284c7);
+    border-color: #0284c7;
+    color: #ffffff;
+}
+
+[data-theme="dark"] .rx-quick-chip {
+    background-color: var(--dpms-surface-elevated);
+    border-color: var(--dpms-input-border);
+    color: var(--dpms-text);
+}
+
+[data-theme="dark"] .rx-quick-chip:hover,
+[data-theme="dark"] .rx-quick-chip:focus-visible {
+    background-color: rgba(56, 189, 248, 0.22);
+    border-color: var(--dpms-sky);
+    color: #ffffff;
+}
+
+[data-theme="dark"] .rx-quick-chip.is-selected {
+    background: linear-gradient(135deg, #0284c7, #0369a1);
+    border-color: #38bdf8;
+    color: #ffffff;
+}
+
+@media (max-width: 575.98px) {
+    .rx-quick-chip {
+        padding: 0.3rem 0.58rem;
+        font-size: 0.75rem;
+    }
+}
+
+/* Global Date Filter Panel & Server-Side Pagination Bar */
+.dpms-date-filter-panel {
+    background-color: var(--dpms-surface-muted);
+    border-color: var(--dpms-border) !important;
+}
+
+[data-theme="dark"] .dpms-date-filter-panel {
+    background-color: rgba(15, 23, 42, 0.55);
+    border-color: var(--dpms-border) !important;
+}
+
+.dpms-pagination-bar {
+    border-top-color: var(--dpms-border) !important;
+}
+
+.dpms-pagination-bar .page-link {
+    background-color: var(--dpms-surface);
+    border-color: var(--dpms-border);
+    color: var(--dpms-text);
+}
+
+.dpms-pagination-bar .page-link:hover {
+    background-color: var(--dpms-sky-soft);
+    border-color: var(--dpms-primary);
+    color: var(--dpms-deep-blue);
+}
+
+.dpms-pagination-bar .page-item.active .page-link {
+    background-color: var(--dpms-primary);
+    border-color: var(--dpms-primary);
+    color: #ffffff;
+}
+
+.dpms-pagination-bar .page-item.disabled .page-link {
+    background-color: var(--dpms-surface-muted);
+    border-color: var(--dpms-border);
+    color: var(--dpms-text-muted);
+    opacity: 0.65;
+}
+
+[data-theme="dark"] .dpms-pagination-bar .page-link {
+    background-color: var(--dpms-surface-elevated);
+    border-color: var(--dpms-border);
+    color: var(--dpms-text);
+}
+
+[data-theme="dark"] .dpms-pagination-bar .page-link:hover {
+    background-color: rgba(56, 189, 248, 0.18);
+    border-color: var(--dpms-sky);
+    color: #ffffff;
+}
+
+[data-theme="dark"] .dpms-pagination-bar .page-item.active .page-link {
+    background-color: #0284c7;
+    border-color: #38bdf8;
+    color: #ffffff;
+}
+
+[data-theme="dark"] .dpms-pagination-bar .page-item.disabled .page-link {
+    background-color: rgba(15, 23, 42, 0.45);
+    color: var(--dpms-text-muted);
+}
+
+@media (max-width: 575.98px) {
+    .dpms-pagination-bar {
+        flex-direction: column;
+        align-items: flex-start !important;
+    }
+
+    .dpms-pagination-bar .pagination {
+        flex-wrap: wrap;
+    }
+}
+
 /* A4 Print & Receipt Styles */
 @page {
     size: A4;

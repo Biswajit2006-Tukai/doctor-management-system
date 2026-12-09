@@ -48,8 +48,9 @@ if ($roleSlug === ROLE_ADMIN) {
         'label' => 'Billing & Analytics',
         'items' => [
             ['key' => 'billing', 'label' => 'Billing & Invoices', 'icon' => 'bi-receipt', 'href' => url('modules/billing/index.php'), 'comingSoon' => false],
+            ['key' => 'payments', 'label' => 'Payment Receipts', 'icon' => 'bi-cash-stack', 'href' => url('modules/billing/payments.php'), 'comingSoon' => false],
             ['key' => 'reports', 'label' => 'Revenue Reports', 'icon' => 'bi-graph-up-arrow', 'href' => url('modules/billing/reports.php'), 'comingSoon' => false],
-            ['key' => 'audit', 'label' => 'Audit Logs', 'icon' => 'bi-shield-check', 'href' => url('dashboards/admin.php#audit-logs'), 'comingSoon' => false],
+            ['key' => 'audit', 'label' => 'Audit Logs', 'icon' => 'bi-shield-check', 'href' => url('modules/audit/index.php'), 'comingSoon' => false],
             ['key' => 'installer', 'label' => 'Schema Verification', 'icon' => 'bi-database-check', 'href' => url('setup.php'), 'comingSoon' => false],
         ],
     ];
@@ -60,6 +61,7 @@ if ($roleSlug === ROLE_ADMIN) {
             ['key' => 'queue', 'label' => "Today's Queue", 'icon' => 'bi-calendar2-check', 'href' => url('modules/queue/index.php'), 'comingSoon' => false],
             ['key' => 'consultations', 'label' => 'Consultations', 'icon' => 'bi-clipboard2-pulse', 'href' => url('modules/consultations/index.php'), 'comingSoon' => false],
             ['key' => 'prescriptions', 'label' => 'Prescriptions', 'icon' => 'bi-capsule', 'href' => url('modules/prescriptions/index.php'), 'comingSoon' => false],
+            ['key' => 'medicine_library', 'label' => 'Medicine Library', 'icon' => 'bi-journal-medical', 'href' => url('modules/prescriptions/library.php'), 'comingSoon' => false],
             ['key' => 'appointments', 'label' => 'My Appointments', 'icon' => 'bi-calendar2-week', 'href' => url('modules/appointments/index.php'), 'comingSoon' => false],
             ['key' => 'patients', 'label' => 'My Patients', 'icon' => 'bi-person-lines-fill', 'href' => url('modules/patients/index.php'), 'comingSoon' => false],
             ['key' => 'schedule', 'label' => 'My Availability', 'icon' => 'bi-clock-history', 'href' => url('modules/doctors/schedules.php'), 'comingSoon' => false],
@@ -79,6 +81,7 @@ if ($roleSlug === ROLE_ADMIN) {
         'label' => 'Billing Counter',
         'items' => [
             ['key' => 'billing', 'label' => 'Billing & Invoices', 'icon' => 'bi-receipt', 'href' => url('modules/billing/index.php'), 'comingSoon' => false],
+            ['key' => 'payments', 'label' => 'Payment Receipts', 'icon' => 'bi-cash-stack', 'href' => url('modules/billing/payments.php'), 'comingSoon' => false],
         ],
     ];
 }

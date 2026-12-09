@@ -17,8 +17,7 @@ if ($isDoctorUser) {
 $search        = trim((string) ($_GET['q'] ?? ''));
 $filterDoctor  = $isDoctorUser ? $ownDoctorId : (int) ($_GET['doctor'] ?? 0);
 $filterPatient = isset($_GET['patient_id']) ? (int) $_GET['patient_id'] : 0;
-$dateFrom      = trim((string) ($_GET['from'] ?? ''));
-$dateTo        = trim((string) ($_GET['to'] ?? ''));
+$dateState     = resolve_date_filter($_GET, 'all');
 
 $sortMap = [
     'rx_number' => 'rx.prescription_number',
@@ -54,29 +53,22 @@ if ($search !== '') {
     array_push($params, $like, $like, $like, $like, $like, $like, $like, $like);
 }
 
-if ($dateFrom !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateFrom)) {
-    $whereSql .= ' AND DATE(rx.issued_at) >= ?';
-    $params[] = $dateFrom;
-}
+date_filter_apply_sql('rx.issued_at', $dateState, 'datetime', $whereSql, $params);
 
-if ($dateTo !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateTo)) {
-    $whereSql .= ' AND DATE(rx.issued_at) <= ?';
-    $params[] = $dateTo;
-}
-
-$todayDate   = prescription_today_date();
-$summaryStmt = $pdo->prepare(
+$todayDate     = prescription_today_date();
+$todayEndDate  = (new DateTimeImmutable($todayDate, app_timezone()))->add(new DateInterval('P1D'))->format('Y-m-d');
+$summaryStmt   = $pdo->prepare(
     'SELECT COUNT(*) AS total_cnt,
-            SUM(CASE WHEN DATE(rx.issued_at) = ? THEN 1 ELSE 0 END) AS today_cnt,
+            SUM(CASE WHEN rx.issued_at >= ? AND rx.issued_at < ? THEN 1 ELSE 0 END) AS today_cnt,
             SUM(CASE WHEN rx.consultation_id IS NOT NULL THEN 1 ELSE 0 END) AS linked_cnt
      FROM prescriptions rx
      INNER JOIN patients p ON p.id = rx.patient_id
      LEFT JOIN consultations c ON c.id = rx.consultation_id' . $whereSql
 );
-$summaryStmt->execute(array_merge([$todayDate], $params));
+$summaryStmt->execute(array_merge([$todayDate . ' 00:00:00', $todayEndDate . ' 00:00:00'], $params));
 $summary = $summaryStmt->fetch() ?: ['total_cnt' => 0, 'today_cnt' => 0, 'linked_cnt' => 0];
 
-$pagination = paginate_params((int) $summary['total_cnt'], 15);
+$pagination = paginate_params((int) $summary['total_cnt'], 20);
 
 $sql = 'SELECT rx.*, p.patient_code, p.first_name, p.last_name,
                du.full_name AS doctor_name, d.specialization,
@@ -96,15 +88,17 @@ $prescriptions = $stmt->fetchAll();
 
 $allDoctors = !$isDoctorUser ? get_doctors_list($pdo, false) : [];
 
-$queryState = [
-    'q'          => $search,
-    'doctor'     => $filterDoctor,
-    'patient_id' => $filterPatient,
-    'from'       => $dateFrom,
-    'to'         => $dateTo,
-    'sort'       => $sort,
-    'dir'        => $dir,
-];
+$queryState = array_merge(
+    [
+        'q'          => $search,
+        'doctor'     => $filterDoctor,
+        'patient_id' => $filterPatient,
+        'sort'       => $sort,
+        'dir'        => $dir,
+        'per_page'   => $pagination['per_page'],
+    ],
+    date_filter_query_params($dateState)
+);
 
 $pageTitle   = 'Electronic Prescriptions';
 $activeMenu  = 'prescriptions';
@@ -130,6 +124,9 @@ require_once __DIR__ . '/../../includes/sidebar.php';
             <i class="bi bi-clipboard2-pulse me-1"></i>Consultations
         </a>
         <?php if ($isDoctorUser && $ownDoctorId > 0): ?>
+            <a href="<?= e(url('modules/prescriptions/library.php')) ?>" class="btn btn-outline-primary btn-sm">
+                <i class="bi bi-journal-medical me-1"></i>My Medicine Library
+            </a>
             <a href="<?= e(url('modules/prescriptions/create.php')) ?>" class="btn btn-primary btn-sm">
                 <i class="bi bi-plus-circle me-1"></i>Create Prescription
             </a>
@@ -175,35 +172,35 @@ require_once __DIR__ . '/../../includes/sidebar.php';
 </div>
 
 <div class="card-clean p-4">
-    <form method="get" action="<?= e(url('modules/prescriptions/index.php')) ?>" class="row g-2 mb-3">
+    <form method="get" action="<?= e(url('modules/prescriptions/index.php')) ?>" class="mb-3">
+        <input type="hidden" name="per_page" value="<?= e((string) $pagination['per_page']) ?>">
         <?php if ($filterPatient > 0): ?>
             <input type="hidden" name="patient_id" value="<?= e((string) $filterPatient) ?>">
         <?php endif; ?>
-        <div class="col-md-<?= $isDoctorUser ? '5' : '4' ?>">
-            <input type="text" class="form-control form-control-sm" name="q" value="<?= e($search) ?>" placeholder="Search Rx #, patient, medicine name, diagnosis...">
-        </div>
-        <?php if (!$isDoctorUser): ?>
-            <div class="col-md-3">
-                <select name="doctor" class="form-select form-select-sm">
-                    <option value="0">All Doctors</option>
-                    <?php foreach ($allDoctors as $d): ?>
-                        <option value="<?= e((string) $d['id']) ?>" <?= $filterDoctor === (int) $d['id'] ? 'selected' : '' ?>><?= e($d['full_name']) ?></option>
-                    <?php endforeach; ?>
-                </select>
+        <div class="row g-2">
+            <div class="col-md-<?= $isDoctorUser ? '10' : '6' ?>">
+                <input type="text" class="form-control form-control-sm" name="q" value="<?= e($search) ?>" placeholder="Search Rx #, patient, medicine name, diagnosis...">
             </div>
-        <?php endif; ?>
-        <div class="col-md-2">
-            <input type="date" class="form-control form-control-sm" name="from" value="<?= e($dateFrom) ?>" title="Issued from">
-        </div>
-        <div class="col-md-2">
-            <input type="date" class="form-control form-control-sm" name="to" value="<?= e($dateTo) ?>" title="Issued to">
-        </div>
-        <div class="col-md-<?= $isDoctorUser ? '3' : '1' ?> d-flex gap-2">
-            <button type="submit" class="btn btn-outline-secondary btn-sm flex-fill"><i class="bi bi-search me-1"></i>Filter</button>
-            <?php if ($search !== '' || $dateFrom !== '' || $dateTo !== '' || (!$isDoctorUser && $filterDoctor > 0) || $filterPatient > 0): ?>
-                <a href="<?= e(url('modules/prescriptions/index.php')) ?>" class="btn btn-outline-danger btn-sm" title="Reset"><i class="bi bi-x-lg"></i></a>
+            <?php if (!$isDoctorUser): ?>
+                <div class="col-md-4">
+                    <select name="doctor" class="form-select form-select-sm">
+                        <option value="0">All Doctors</option>
+                        <?php foreach ($allDoctors as $d): ?>
+                            <option value="<?= e((string) $d['id']) ?>" <?= $filterDoctor === (int) $d['id'] ? 'selected' : '' ?>><?= e($d['full_name']) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
             <?php endif; ?>
+            <div class="col-md-2 d-flex gap-2">
+                <button type="submit" name="date_preset" value="<?= e($dateState['preset']) ?>" class="btn btn-outline-secondary btn-sm flex-fill"><i class="bi bi-search me-1"></i>Filter</button>
+            </div>
         </div>
+
+        <?= render_date_filter_bar([
+            'state'      => $dateState,
+            'clear_href' => url('modules/prescriptions/index.php' . ($filterPatient > 0 ? '?patient_id=' . $filterPatient : '')),
+            'label'      => 'Prescription Issued Date Range',
+        ]) ?>
     </form>
 
     <div class="table-responsive">

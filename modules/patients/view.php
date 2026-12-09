@@ -32,42 +32,125 @@ if ($isDoctorUser && !doctor_owns_patient($pdo, $ownDoctorId, $patientId)) {
     redirect('unauthorized.php');
 }
 
-$apptSql = 'SELECT a.*, u.full_name AS doctor_name, d.specialization
-            FROM appointments a
-            INNER JOIN doctors d ON d.id = a.doctor_id
-            INNER JOIN users u ON u.id = d.user_id
-            WHERE a.patient_id = ?';
+$dateState = resolve_date_filter($_GET, 'all');
+
+// 1. Appointment & Walk-In History (filtered by a.appointment_date, paginated)
+$apptWhere  = ' WHERE a.patient_id = ?';
 $apptParams = [$patientId];
 if ($isDoctorUser) {
-    $apptSql .= ' AND a.doctor_id = ?';
+    $apptWhere   .= ' AND a.doctor_id = ?';
     $apptParams[] = $ownDoctorId;
 }
-$apptSql .= ' ORDER BY a.appointment_date DESC, a.appointment_time DESC';
+date_filter_apply_sql('a.appointment_date', $dateState, 'date', $apptWhere, $apptParams);
+
+$apptCntStmt = $pdo->prepare('SELECT COUNT(*) FROM appointments a' . $apptWhere);
+$apptCntStmt->execute($apptParams);
+$visitsTotal      = (int) $apptCntStmt->fetchColumn();
+$visitsPagination = paginate_params($visitsTotal, 10, 'v_page');
+
+$apptSql = 'SELECT a.id, a.appointment_number, a.appointment_date, a.appointment_time, a.visit_type, a.is_walk_in,
+                   a.token_code, a.status, a.reason,
+                   u.full_name AS doctor_name, d.specialization
+            FROM appointments a
+            INNER JOIN doctors d ON d.id = a.doctor_id
+            INNER JOIN users u ON u.id = d.user_id'
+    . $apptWhere
+    . sprintf(' ORDER BY a.appointment_date DESC, a.appointment_time DESC LIMIT %d OFFSET %d', $visitsPagination['per_page'], $visitsPagination['offset']);
 $apptStmt = $pdo->prepare($apptSql);
 $apptStmt->execute($apptParams);
 $visits = $apptStmt->fetchAll();
 
-$patientConsultations = [];
-$patientPrescriptions = [];
+// 2. Consultations & Prescriptions History (Doctors & Admin only, filtered & paginated)
+$patientConsultations   = [];
+$consultPagination      = paginate_params(0, 10, 'c_page');
+$patientPrescriptions   = [];
+$rxPagination           = paginate_params(0, 10, 'rx_page');
+
 if ($canClinical) {
-    $clinicalHist = get_patient_clinical_history($pdo, $patientId, $isDoctorUser ? $ownDoctorId : null);
-    $patientConsultations = $clinicalHist['consultations'];
-    $patientPrescriptions = $clinicalHist['prescriptions'];
+    $conWhere  = ' WHERE c.patient_id = ?';
+    $conParams = [$patientId];
+    if ($isDoctorUser) {
+        $conWhere   .= ' AND c.doctor_id = ?';
+        $conParams[] = $ownDoctorId;
+    }
+    date_filter_apply_sql('c.created_at', $dateState, 'datetime', $conWhere, $conParams);
+
+    $conCntStmt = $pdo->prepare('SELECT COUNT(*) FROM consultations c' . $conWhere);
+    $conCntStmt->execute($conParams);
+    $consultPagination = paginate_params((int) $conCntStmt->fetchColumn(), 10, 'c_page');
+
+    $conSql = 'SELECT c.id, c.consultation_number, c.chief_complaint, c.diagnosis, c.status, c.created_at,
+                      u.full_name AS doctor_name
+               FROM consultations c
+               INNER JOIN doctors d ON d.id = c.doctor_id
+               INNER JOIN users u ON u.id = d.user_id'
+        . $conWhere
+        . sprintf(' ORDER BY c.created_at DESC, c.id DESC LIMIT %d OFFSET %d', $consultPagination['per_page'], $consultPagination['offset']);
+    $conStmt = $pdo->prepare($conSql);
+    $conStmt->execute($conParams);
+    $patientConsultations = $conStmt->fetchAll();
+
+    $rxWhere  = ' WHERE rx.patient_id = ?';
+    $rxParams = [$patientId];
+    if ($isDoctorUser) {
+        $rxWhere   .= ' AND rx.doctor_id = ?';
+        $rxParams[] = $ownDoctorId;
+    }
+    date_filter_apply_sql('rx.issued_at', $dateState, 'datetime', $rxWhere, $rxParams);
+
+    $rxCntStmt = $pdo->prepare('SELECT COUNT(*) FROM prescriptions rx' . $rxWhere);
+    $rxCntStmt->execute($rxParams);
+    $rxPagination = paginate_params((int) $rxCntStmt->fetchColumn(), 10, 'rx_page');
+
+    $rxSql = 'SELECT rx.id, rx.doctor_id, rx.prescription_number, rx.issued_at, rx.created_at,
+                     u.full_name AS doctor_name, c.consultation_number,
+                     (SELECT COUNT(*) FROM prescription_items pi WHERE pi.prescription_id = rx.id) AS item_count
+              FROM prescriptions rx
+              INNER JOIN doctors d ON d.id = rx.doctor_id
+              INNER JOIN users u ON u.id = d.user_id
+              LEFT JOIN consultations c ON c.id = rx.consultation_id'
+        . $rxWhere
+        . sprintf(' ORDER BY rx.issued_at DESC, rx.id DESC LIMIT %d OFFSET %d', $rxPagination['per_page'], $rxPagination['offset']);
+    $rxStmt = $pdo->prepare($rxSql);
+    $rxStmt->execute($rxParams);
+    $patientPrescriptions = $rxStmt->fetchAll();
 }
 
-$patientInvoices = [];
+// 3. Invoice History (Admin & Receptionist only, filtered & paginated)
+$patientInvoices   = [];
+$invoicePagination = paginate_params(0, 10, 'i_page');
 if ($canManage) {
-    $invStmt = $pdo->prepare(
-        'SELECT i.*, u.full_name AS doctor_name
-         FROM invoices i
-         LEFT JOIN doctors d ON d.id = i.doctor_id
-         LEFT JOIN users u ON u.id = d.user_id
-         WHERE i.patient_id = ?
-         ORDER BY i.created_at DESC'
-    );
-    $invStmt->execute([$patientId]);
+    $invWhere  = ' WHERE i.patient_id = ?';
+    $invParams = [$patientId];
+    date_filter_apply_sql('i.created_at', $dateState, 'datetime', $invWhere, $invParams);
+
+    $invCntStmt = $pdo->prepare('SELECT COUNT(*) FROM invoices i' . $invWhere);
+    $invCntStmt->execute($invParams);
+    $invoicePagination = paginate_params((int) $invCntStmt->fetchColumn(), 10, 'i_page');
+
+    $invSql = 'SELECT i.id, i.invoice_number, i.total_amount, i.paid_amount, i.payment_status, i.created_at,
+                      u.full_name AS doctor_name
+               FROM invoices i
+               LEFT JOIN doctors d ON d.id = i.doctor_id
+               LEFT JOIN users u ON u.id = d.user_id'
+        . $invWhere
+        . sprintf(' ORDER BY i.created_at DESC, i.id DESC LIMIT %d OFFSET %d', $invoicePagination['per_page'], $invoicePagination['offset']);
+    $invStmt = $pdo->prepare($invSql);
+    $invStmt->execute($invParams);
     $patientInvoices = $invStmt->fetchAll();
 }
+
+$historyQueryState = array_merge(
+    [
+        'id'       => $patientId,
+        'per_page' => $visitsPagination['per_page'],
+        'v_page'   => $visitsPagination['page'],
+        'c_page'   => $consultPagination['page'],
+        'rx_page'  => $rxPagination['page'],
+        'i_page'   => $invoicePagination['page'],
+    ],
+    date_filter_query_params($dateState)
+);
 
 $doctorConsultHref = 'modules/consultations/form.php?patient_id=' . (int) $patient['id'];
 if ($isDoctorUser && $ownDoctorId > 0) {
@@ -157,10 +240,23 @@ require_once __DIR__ . '/../../includes/sidebar.php';
     </div>
 
     <div class="col-lg-8">
+        <!-- Global Date Range Filter for Patient History -->
+        <div class="card-clean p-3 mb-4 no-print">
+            <form method="get" action="<?= e(url('modules/patients/view.php')) ?>">
+                <input type="hidden" name="id" value="<?= e((string) $patientId) ?>">
+                <input type="hidden" name="per_page" value="<?= e((string) $visitsPagination['per_page']) ?>">
+                <?= render_date_filter_bar([
+                    'state'      => $dateState,
+                    'clear_href' => url('modules/patients/view.php?id=' . $patientId),
+                    'label'      => 'Filter Patient History by Date',
+                ]) ?>
+            </form>
+        </div>
+
         <div class="card-clean p-4" id="visit-history">
             <div class="d-flex justify-content-between align-items-center mb-3">
                 <h3 class="h6 fw-bold mb-0"><i class="bi bi-calendar2-week me-2 text-primary-teal"></i>Appointment &amp; Walk-In History</h3>
-                <span class="badge badge-neutral"><?= e((string) count($visits)) ?> visits</span>
+                <span class="badge badge-neutral"><?= e((string) $visitsTotal) ?> visits</span>
             </div>
 
             <?php if (empty($visits)): ?>
@@ -210,6 +306,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     </table>
                 </div>
             <?php endif; ?>
+            <?= render_pagination('modules/patients/view.php', $visitsPagination, $historyQueryState, 'v_page') ?>
         </div>
 
         <?php if ($canManage): ?>
@@ -256,6 +353,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                         </table>
                     </div>
                 <?php endif; ?>
+                <?= render_pagination('modules/patients/view.php', $rxPagination, $historyQueryState, 'rx_page') ?>
             </div>
         <?php endif; ?>
 
@@ -306,6 +404,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                         </table>
                     </div>
                 <?php endif; ?>
+                <?= render_pagination('modules/patients/view.php', $consultPagination, $historyQueryState, 'c_page') ?>
             </div>
 
             <div class="card-clean p-4 mt-4">
@@ -361,6 +460,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                         </table>
                     </div>
                 <?php endif; ?>
+                <?= render_pagination('modules/patients/view.php', $rxPagination, $historyQueryState, 'rx_page') ?>
             </div>
         <?php endif; ?>
     </div>

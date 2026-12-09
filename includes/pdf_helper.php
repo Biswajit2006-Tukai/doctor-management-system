@@ -212,7 +212,8 @@ function build_prescription_pdf(array $rx, array $items): string
     $drawTableHeader();
 
     foreach ($items as $i => $item) {
-        $medLines  = pdf_wrap_lines((string) ($item['medication_name'] ?? ''), 28);
+        $medDisplay = trim((string) ($item['medication_name'] ?? '') . (!empty($item['strength']) ? ' (' . $item['strength'] . ')' : ''));
+        $medLines   = pdf_wrap_lines($medDisplay, 28);
         $doseLines = pdf_wrap_lines((string) ($item['dosage'] ?? ''), 12);
         $freqLines = pdf_wrap_lines((string) ($item['frequency'] ?? ''), 16);
         $durLines  = pdf_wrap_lines((string) ($item['duration'] ?? ''), 11);

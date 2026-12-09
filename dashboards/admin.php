@@ -350,8 +350,13 @@ require_once __DIR__ . '/../includes/sidebar.php';
     <div class="col-lg-7" id="audit-logs">
         <div class="card-clean p-4 h-100">
             <div class="d-flex justify-content-between align-items-center mb-3">
-                <h3 class="h6 fw-bold mb-0"><i class="bi bi-journal-text me-2 text-primary-teal"></i>Recent Security &amp; Audit Events</h3>
-                <span class="badge badge-neutral">Latest 10</span>
+                <div class="d-flex align-items-center gap-2">
+                    <h3 class="h6 fw-bold mb-0"><i class="bi bi-journal-text me-2 text-primary-teal"></i>Recent Security &amp; Audit Events</h3>
+                    <span class="badge badge-neutral">Latest 10</span>
+                </div>
+                <a href="<?= e(url('modules/audit/index.php')) ?>" class="small text-decoration-none fw-semibold">
+                    View All <i class="bi bi-arrow-right ms-1"></i>
+                </a>
             </div>
 
             <?php if (empty($recentLogs)): ?>

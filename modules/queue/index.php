@@ -44,6 +44,64 @@ if (is_post()) {
 $filterDoctor = $isDoctorUser ? (int) $ownDoctorId : (int) ($_GET['doctor'] ?? 0);
 $filterStatus = trim((string) ($_GET['status'] ?? ''));
 $search       = trim((string) ($_GET['q'] ?? ''));
+$dateState    = resolve_date_filter($_GET, 'today');
+
+$whereSql = ' WHERE 1=1';
+$params   = [];
+
+if ($dateState['error'] !== null) {
+    $whereSql .= ' AND 1 = 0';
+} else {
+    date_filter_apply_sql('a.appointment_date', $dateState, 'date', $whereSql, $params);
+}
+
+if ($isDoctorUser) {
+    $whereSql .= ' AND a.doctor_id = ?';
+    $params[] = (int) $ownDoctorId;
+} elseif ($filterDoctor > 0) {
+    $whereSql .= ' AND a.doctor_id = ?';
+    $params[] = $filterDoctor;
+}
+
+if ($filterStatus !== '') {
+    $whereSql .= ' AND a.status = ?';
+    $params[] = $filterStatus;
+}
+if ($search !== '') {
+    $whereSql .= ' AND (a.token_code LIKE ? OR a.appointment_number LIKE ? OR p.first_name LIKE ? OR p.last_name LIKE ? OR p.patient_code LIKE ?)';
+    $like = '%' . $search . '%';
+    array_push($params, $like, $like, $like, $like, $like);
+}
+
+$countStmt = $pdo->prepare(
+    "SELECT COUNT(*) AS total,
+            SUM(CASE WHEN a.status IN ('arrived', 'waiting', 'checked_in') THEN 1 ELSE 0 END) AS arrived_waiting,
+            SUM(CASE WHEN a.status IN ('in_consultation', 'in_progress') THEN 1 ELSE 0 END) AS in_consultation,
+            SUM(CASE WHEN a.status = 'completed' THEN 1 ELSE 0 END) AS completed,
+            SUM(CASE WHEN a.status = 'no_show' THEN 1 ELSE 0 END) AS no_show
+     FROM appointments a
+     INNER JOIN patients p ON p.id = a.patient_id
+     INNER JOIN doctors d ON d.id = a.doctor_id
+     INNER JOIN users u ON u.id = d.user_id" . $whereSql
+);
+$countStmt->execute($params);
+$countRow = $countStmt->fetch() ?: [];
+
+$counts = [
+    'total'           => (int) ($countRow['total'] ?? 0),
+    'arrived_waiting' => (int) ($countRow['arrived_waiting'] ?? 0),
+    'in_consultation' => (int) ($countRow['in_consultation'] ?? 0),
+    'completed'       => (int) ($countRow['completed'] ?? 0),
+    'no_show'         => (int) ($countRow['no_show'] ?? 0),
+];
+
+$pagination = paginate_params($counts['total'], 20);
+$queryState = array_merge([
+    'q'        => $search,
+    'doctor'   => $isDoctorUser ? 0 : $filterDoctor,
+    'status'   => $filterStatus,
+    'per_page' => $pagination['per_page'],
+], date_filter_query_params($dateState));
 
 $sql = "SELECT a.*, p.patient_code, p.first_name, p.last_name, p.phone AS patient_phone,
                u.full_name AS doctor_name, d.specialization, d.room_number,
@@ -54,29 +112,9 @@ $sql = "SELECT a.*, p.patient_code, p.first_name, p.last_name, p.phone AS patien
         INNER JOIN doctors d ON d.id = a.doctor_id
         INNER JOIN users u ON u.id = d.user_id
         LEFT JOIN invoices i ON i.appointment_id = a.id AND i.payment_status != 'void'
-        LEFT JOIN consultations c ON c.appointment_id = a.id
-        WHERE a.appointment_date = CURDATE()";
-$params = [];
-
-if ($isDoctorUser) {
-    $sql .= ' AND a.doctor_id = ?';
-    $params[] = (int) $ownDoctorId;
-} elseif ($filterDoctor > 0) {
-    $sql .= ' AND a.doctor_id = ?';
-    $params[] = $filterDoctor;
-}
-
-if ($filterStatus !== '') {
-    $sql .= ' AND a.status = ?';
-    $params[] = $filterStatus;
-}
-if ($search !== '') {
-    $sql .= ' AND (a.token_code LIKE ? OR a.appointment_number LIKE ? OR p.first_name LIKE ? OR p.last_name LIKE ? OR p.patient_code LIKE ?)';
-    $like = '%' . $search . '%';
-    array_push($params, $like, $like, $like, $like, $like);
-}
-
-$sql .= " ORDER BY
+        LEFT JOIN consultations c ON c.appointment_id = a.id" . $whereSql . "
+        ORDER BY
+            a.appointment_date DESC,
             CASE a.status
                 WHEN 'in_consultation' THEN 1
                 WHEN 'in_progress' THEN 1
@@ -89,36 +127,16 @@ $sql .= " ORDER BY
                 ELSE 7
             END ASC,
             COALESCE(a.token_number, 999999) ASC,
-            a.appointment_time ASC";
+            a.appointment_time ASC
+        LIMIT " . (int) $pagination['per_page'] . " OFFSET " . (int) $pagination['offset'];
 
 $stmt = $pdo->prepare($sql);
 $stmt->execute($params);
 $queueItems = $stmt->fetchAll();
 
-// Summary counters for today
-$counts = [
-    'total'           => 0,
-    'arrived_waiting' => 0,
-    'in_consultation' => 0,
-    'completed'       => 0,
-    'no_show'         => 0,
-];
-foreach ($queueItems as $item) {
-    $counts['total']++;
-    if (in_array($item['status'], ['arrived', 'waiting', 'checked_in'], true)) {
-        $counts['arrived_waiting']++;
-    } elseif (in_array($item['status'], ['in_consultation', 'in_progress'], true)) {
-        $counts['in_consultation']++;
-    } elseif ($item['status'] === 'completed') {
-        $counts['completed']++;
-    } elseif ($item['status'] === 'no_show') {
-        $counts['no_show']++;
-    }
-}
-
 $doctors = get_doctors_list($pdo, false);
 
-$pageTitle   = $isDoctorUser ? "Today's Patient Queue" : 'Reception Queue Board';
+$pageTitle   = $isDoctorUser ? 'Patient Queue & History' : 'Reception Queue & History';
 $activeMenu  = 'queue';
 $breadcrumbs = [
     ['label' => 'Dashboard', 'href' => url(role_dashboard_path($currentUser['role_slug']))],
@@ -130,8 +148,8 @@ require_once __DIR__ . '/../../includes/sidebar.php';
 
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
     <div>
-        <h2 class="h4 fw-bold mb-1"><?= e($pageTitle) ?> (<?= e(date('M j, Y')) ?>)</h2>
-        <p class="text-muted small mb-0">Live view of today's scheduled appointments and walk-in tokens.</p>
+        <h2 class="h4 fw-bold mb-1"><?= e($pageTitle) ?> <span class="badge bg-teal-soft fs-6 align-middle ms-1"><?= e($dateState['summary_label']) ?></span></h2>
+        <p class="text-muted small mb-0">Live patient queue and historical reception queue entries across date ranges.</p>
     </div>
     <div class="d-flex gap-2 no-print">
         <button type="button" class="btn btn-outline-secondary btn-sm" onclick="window.print()">
@@ -152,7 +170,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
 <div class="row g-3 mb-4">
     <div class="col-6 col-md-3">
         <div class="kpi-card py-3">
-            <div class="text-muted small fw-semibold">Today's Total</div>
+            <div class="text-muted small fw-semibold">Queue Total</div>
             <div class="fs-4 fw-bold"><?= e((string) $counts['total']) ?></div>
         </div>
     </div>
@@ -177,31 +195,39 @@ require_once __DIR__ . '/../../includes/sidebar.php';
 </div>
 
 <div class="card-clean p-4">
-    <form method="get" action="<?= e(url('modules/queue/index.php')) ?>" class="row g-2 mb-3">
-        <div class="col-md-4">
-            <input type="text" class="form-control form-control-sm" name="q" value="<?= e($search) ?>" placeholder="Search token, patient name, ID...">
-        </div>
-        <?php if (!$isDoctorUser): ?>
+    <form method="get" action="<?= e(url('modules/queue/index.php')) ?>" class="mb-3">
+        <input type="hidden" name="per_page" value="<?= e((string) $pagination['per_page']) ?>">
+        <div class="row g-2">
             <div class="col-md-4">
-                <select name="doctor" class="form-select form-select-sm">
-                    <option value="0">All Doctors</option>
-                    <?php foreach ($doctors as $d): ?>
-                        <option value="<?= e((string) $d['id']) ?>" <?= $filterDoctor === (int) $d['id'] ? 'selected' : '' ?>><?= e($d['full_name']) ?></option>
+                <input type="text" class="form-control form-control-sm" name="q" value="<?= e($search) ?>" placeholder="Search token, patient name, ID...">
+            </div>
+            <?php if (!$isDoctorUser): ?>
+                <div class="col-md-4">
+                    <select name="doctor" class="form-select form-select-sm">
+                        <option value="0">All Doctors</option>
+                        <?php foreach ($doctors as $d): ?>
+                            <option value="<?= e((string) $d['id']) ?>" <?= $filterDoctor === (int) $d['id'] ? 'selected' : '' ?>><?= e($d['full_name']) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+            <?php endif; ?>
+            <div class="col-md-3">
+                <select name="status" class="form-select form-select-sm">
+                    <option value="">All Queue Statuses</option>
+                    <?php foreach (['scheduled', 'confirmed', 'arrived', 'waiting', 'in_consultation', 'completed', 'no_show', 'cancelled'] as $st): ?>
+                        <option value="<?= e($st) ?>" <?= $filterStatus === $st ? 'selected' : '' ?>><?= e(appointment_status_meta($st)['label']) ?></option>
                     <?php endforeach; ?>
                 </select>
             </div>
-        <?php endif; ?>
-        <div class="col-md-3">
-            <select name="status" class="form-select form-select-sm">
-                <option value="">All Queue Statuses</option>
-                <?php foreach (['scheduled', 'confirmed', 'arrived', 'waiting', 'in_consultation', 'completed', 'no_show', 'cancelled'] as $st): ?>
-                    <option value="<?= e($st) ?>" <?= $filterStatus === $st ? 'selected' : '' ?>><?= e(appointment_status_meta($st)['label']) ?></option>
-                <?php endforeach; ?>
-            </select>
+            <div class="col-md-1 d-grid">
+                <button type="submit" class="btn btn-outline-secondary btn-sm"><i class="bi bi-funnel"></i></button>
+            </div>
         </div>
-        <div class="col-md-1 d-grid">
-            <button type="submit" class="btn btn-outline-secondary btn-sm"><i class="bi bi-funnel"></i></button>
-        </div>
+        <?= render_date_filter_bar([
+            'state'      => $dateState,
+            'clear_href' => url('modules/queue/index.php'),
+            'label'      => 'Queue Date Range',
+        ]) ?>
     </form>
 
     <div class="table-responsive">
@@ -211,7 +237,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     <th>Token</th>
                     <th>Patient</th>
                     <th>Doctor</th>
-                    <th>Time &amp; Type</th>
+                    <th>Date &amp; Time</th>
                     <th>Status</th>
                     <th class="text-end">Queue Actions</th>
                 </tr>
@@ -221,7 +247,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     <tr>
                         <td colspan="6" class="text-center text-muted py-5">
                             <i class="bi bi-calendar2-check fs-2 d-block mb-2"></i>
-                            No appointments or walk-ins in today's queue.
+                            No queue entries match the selected date range or filters.
                         </td>
                     </tr>
                 <?php else: ?>
@@ -251,8 +277,9 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                                 </div>
                             </td>
                             <td>
-                                <div class="fw-semibold"><?= e(format_time_12h($q['appointment_time'])) ?></div>
-                                <div>
+                                <div class="fw-semibold"><?= e(format_date_display($q['appointment_date'])) ?></div>
+                                <div class="text-muted" style="font-size: 0.75rem;"><?= e(format_time_12h($q['appointment_time'])) ?></div>
+                                <div class="mt-1">
                                     <?= (int) $q['is_walk_in'] === 1
                                         ? '<span class="badge badge-walkin">Walk-In</span>'
                                         : '<span class="badge badge-appointment">Appointment</span>' ?>
@@ -354,6 +381,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
             </tbody>
         </table>
     </div>
+    <?= render_pagination('modules/queue/index.php', $pagination, $queryState) ?>
 </div>
 
 <?php require_once __DIR__ . '/../../includes/footer.php'; ?>

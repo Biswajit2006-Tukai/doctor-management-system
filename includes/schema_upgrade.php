@@ -400,7 +400,15 @@ function ensure_phase3_schema(PDO $pdo): array
         $applied[] = 'Added prescriptions.updated_at';
     }
 
-    // 4. prescription_items: quantity & food_instruction
+    // 4. prescription_items: strength, quantity & food_instruction
+    if (!schema_column_exists($pdo, 'prescription_items', 'strength')) {
+        $pdo->exec(
+            'ALTER TABLE `prescription_items`
+             ADD COLUMN `strength` VARCHAR(60) NULL AFTER `medication_name`'
+        );
+        $applied[] = 'Added prescription_items.strength';
+    }
+
     if (!schema_column_exists($pdo, 'prescription_items', 'quantity')) {
         $pdo->exec(
             'ALTER TABLE `prescription_items`
@@ -415,6 +423,36 @@ function ensure_phase3_schema(PDO $pdo): array
              ADD COLUMN `food_instruction` VARCHAR(40) NULL DEFAULT 'after_food' AFTER `quantity`"
         );
         $applied[] = 'Added prescription_items.food_instruction';
+    }
+
+    // 5. doctor_medicine_library table
+    $medLibStmt = $pdo->prepare(
+        "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'doctor_medicine_library'"
+    );
+    $medLibStmt->execute();
+    if ((int) $medLibStmt->fetchColumn() === 0) {
+        $pdo->exec(
+            "CREATE TABLE IF NOT EXISTS `doctor_medicine_library` (
+                `id` INT UNSIGNED NOT NULL AUTO_INCREMENT,
+                `doctor_id` INT UNSIGNED NOT NULL,
+                `medicine_name` VARCHAR(150) NOT NULL,
+                `strength` VARCHAR(60) NOT NULL DEFAULT '',
+                `dosage` VARCHAR(80) NOT NULL,
+                `frequency` VARCHAR(80) NOT NULL,
+                `duration` VARCHAR(80) NOT NULL,
+                `quantity` VARCHAR(40) NULL,
+                `food_instruction` VARCHAR(40) NOT NULL DEFAULT 'after_food',
+                `special_instructions` VARCHAR(255) NULL,
+                `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `updated_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uk_doctor_med_lib_unique` (`doctor_id`, `medicine_name`, `strength`),
+                KEY `idx_doctor_med_lib_search` (`doctor_id`, `medicine_name`),
+                CONSTRAINT `fk_doctor_med_lib_doctor` FOREIGN KEY (`doctor_id`) REFERENCES `doctors` (`id`)
+                    ON UPDATE CASCADE ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+        );
+        $applied[] = 'Created doctor_medicine_library table';
     }
 
     return $applied;

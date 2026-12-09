@@ -119,19 +119,63 @@ if (is_post()) {
 }
 
 $activeDoctors = get_doctors_list($pdo, true);
+$allDoctors    = get_doctors_list($pdo, false);
 $patientsList  = $pdo->query('SELECT id, patient_code, first_name, last_name, phone FROM patients ORDER BY id DESC LIMIT 200')->fetchAll();
 
-// Today's tokens issued per doctor
-$todayWalkins = $pdo->query(
-    "SELECT a.token_code, a.token_number, a.appointment_number, a.status, a.appointment_time,
+// Walk-In Token History (paginated & date-filtered, defaults to Today)
+$tokenDateState = resolve_date_filter($_GET, 'today');
+$tokenSearch    = trim((string) ($_GET['q'] ?? ''));
+$tokenDoctor    = (int) ($_GET['doctor'] ?? 0);
+
+$tokenWhere  = ' WHERE a.token_number IS NOT NULL';
+$tokenParams = [];
+
+if ($tokenDateState['error'] !== null) {
+    $tokenWhere .= ' AND 1 = 0';
+} else {
+    date_filter_apply_sql('a.appointment_date', $tokenDateState, 'date', $tokenWhere, $tokenParams);
+}
+
+if ($tokenDoctor > 0) {
+    $tokenWhere   .= ' AND a.doctor_id = ?';
+    $tokenParams[] = $tokenDoctor;
+}
+
+if ($tokenSearch !== '') {
+    $tokenWhere .= ' AND (a.token_code LIKE ? OR a.appointment_number LIKE ? OR p.first_name LIKE ? OR p.last_name LIKE ? OR p.patient_code LIKE ?)';
+    $like        = '%' . $tokenSearch . '%';
+    array_push($tokenParams, $like, $like, $like, $like, $like);
+}
+
+$tokenCountStmt = $pdo->prepare(
+    "SELECT COUNT(*)
+     FROM appointments a
+     INNER JOIN patients p ON p.id = a.patient_id
+     INNER JOIN doctors d ON d.id = a.doctor_id
+     INNER JOIN users u ON u.id = d.user_id" . $tokenWhere
+);
+$tokenCountStmt->execute($tokenParams);
+$totalTokens = (int) $tokenCountStmt->fetchColumn();
+
+$tokenPagination = paginate_params($totalTokens, 10);
+$tokenQueryState = array_merge([
+    'q'        => $tokenSearch,
+    'doctor'   => $tokenDoctor,
+    'per_page' => $tokenPagination['per_page'],
+], date_filter_query_params($tokenDateState));
+
+$tokenStmt = $pdo->prepare(
+    "SELECT a.token_code, a.token_number, a.appointment_number, a.appointment_date, a.status, a.appointment_time,
             p.first_name, p.last_name, p.patient_code, u.full_name AS doctor_name
      FROM appointments a
      INNER JOIN patients p ON p.id = a.patient_id
      INNER JOIN doctors d ON d.id = a.doctor_id
-     INNER JOIN users u ON u.id = d.user_id
-     WHERE a.appointment_date = CURDATE() AND a.token_number IS NOT NULL
-     ORDER BY u.full_name ASC, a.token_number DESC"
-)->fetchAll();
+     INNER JOIN users u ON u.id = d.user_id" . $tokenWhere . "
+     ORDER BY a.appointment_date DESC, u.full_name ASC, a.token_number DESC
+     LIMIT " . (int) $tokenPagination['per_page'] . " OFFSET " . (int) $tokenPagination['offset']
+);
+$tokenStmt->execute($tokenParams);
+$todayWalkins = $tokenStmt->fetchAll();
 
 $pageTitle   = 'Walk-In Registration';
 $activeMenu  = 'walkin';
@@ -273,18 +317,43 @@ require_once __DIR__ . '/../../includes/sidebar.php';
         </div>
     </div>
 
-    <!-- Today's Issued Tokens -->
+    <!-- Daily Tokens Issued & History -->
     <div class="col-lg-6">
         <div class="card-clean p-4 h-100">
             <div class="d-flex justify-content-between align-items-center mb-3">
-                <h3 class="h6 fw-bold mb-0"><i class="bi bi-ticket-detailed me-2 text-primary-teal"></i>Today's Daily Tokens Issued</h3>
-                <span class="badge badge-neutral"><?= e((string) count($todayWalkins)) ?> active tokens</span>
+                <h3 class="h6 fw-bold mb-0"><i class="bi bi-ticket-detailed me-2 text-primary-teal"></i>Walk-In Token History</h3>
+                <span class="badge badge-neutral"><?= e((string) $totalTokens) ?> tokens</span>
             </div>
+
+            <form method="get" action="<?= e(url('modules/queue/walkin.php')) ?>" class="mb-3">
+                <input type="hidden" name="per_page" value="<?= e((string) $tokenPagination['per_page']) ?>">
+                <div class="row g-2">
+                    <div class="col-sm-6">
+                        <input type="text" class="form-control form-control-sm" name="q" value="<?= e($tokenSearch) ?>" placeholder="Search token, patient...">
+                    </div>
+                    <div class="col-sm-4">
+                        <select name="doctor" class="form-select form-select-sm">
+                            <option value="0">All Doctors</option>
+                            <?php foreach ($allDoctors as $d): ?>
+                                <option value="<?= e((string) $d['id']) ?>" <?= $tokenDoctor === (int) $d['id'] ? 'selected' : '' ?>><?= e($d['full_name']) ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="col-sm-2 d-grid">
+                        <button type="submit" class="btn btn-outline-secondary btn-sm"><i class="bi bi-search"></i></button>
+                    </div>
+                </div>
+                <?= render_date_filter_bar([
+                    'state'      => $tokenDateState,
+                    'clear_href' => url('modules/queue/walkin.php'),
+                    'label'      => 'Token Date Range',
+                ]) ?>
+            </form>
 
             <?php if (empty($todayWalkins)): ?>
                 <div class="text-center text-muted py-5 small">
                     <i class="bi bi-ticket fs-2 d-block mb-2"></i>
-                    No daily tokens have been issued today yet.
+                    No walk-in tokens match the selected date range or filters.
                 </div>
             <?php else: ?>
                 <div class="table-responsive">
@@ -292,6 +361,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                         <thead class="table-light">
                             <tr>
                                 <th>Token</th>
+                                <th>Date</th>
                                 <th>Doctor</th>
                                 <th>Patient</th>
                                 <th>Status</th>
@@ -302,6 +372,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                                 <?php $meta = appointment_status_meta($t['status']); ?>
                                 <tr>
                                     <td><span class="token-pill"><?= e($t['token_code']) ?></span></td>
+                                    <td class="text-muted text-nowrap"><?= e(format_date_display($t['appointment_date'])) ?></td>
                                     <td><?= e($t['doctor_name']) ?></td>
                                     <td>
                                         <div class="fw-semibold"><?= e($t['first_name'] . ' ' . $t['last_name']) ?></div>
@@ -313,6 +384,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                         </tbody>
                     </table>
                 </div>
+                <?= render_pagination('modules/queue/walkin.php', $tokenPagination, $tokenQueryState) ?>
             <?php endif; ?>
         </div>
     </div>

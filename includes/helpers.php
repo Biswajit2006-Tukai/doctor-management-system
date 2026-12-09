@@ -156,77 +156,156 @@ function app_log_error(string $context, Throwable $e): void
 }
 
 /**
+ * Returns the supported server-side page sizes.
+ *
+ * @return array<int, int>
+ */
+function allowed_per_page_options(): array
+{
+    return [10, 20, 50, 100];
+}
+
+/**
+ * Resolves and validates the requested per-page size against allowed values.
+ */
+function resolve_per_page(int $defaultPerPage = 20, string $param = 'per_page'): int
+{
+    $allowed = allowed_per_page_options();
+    if (isset($_GET[$param]) && is_scalar($_GET[$param])) {
+        $requested = (int) $_GET[$param];
+        if (in_array($requested, $allowed, true)) {
+            return $requested;
+        }
+    }
+    if (in_array($defaultPerPage, $allowed, true)) {
+        return $defaultPerPage;
+    }
+    return 20;
+}
+
+/**
  * Computes pagination metadata for list views.
  *
- * @return array{page: int, per_page: int, total_rows: int, total_pages: int, offset: int}
+ * @return array{page: int, per_page: int, total_rows: int, total_pages: int, offset: int, from_row: int, to_row: int, per_page_param: string}
  */
-function paginate_params(int $totalRows, int $perPage = 15, string $pageParam = 'page'): array
-{
-    $perPage    = max(1, min(100, $perPage));
-    $totalRows  = max(0, $totalRows);
-    $totalPages = max(1, (int) ceil($totalRows / $perPage));
-    $page       = isset($_GET[$pageParam]) ? (int) $_GET[$pageParam] : 1;
-    $page       = max(1, min($totalPages, $page));
+function paginate_params(
+    int $totalRows,
+    int $perPage = 20,
+    string $pageParam = 'page',
+    string $perPageParam = 'per_page'
+): array {
+    $resolvedPerPage = resolve_per_page($perPage, $perPageParam);
+    $totalRows       = max(0, $totalRows);
+    $totalPages      = max(1, (int) ceil($totalRows / $resolvedPerPage));
+    $page            = isset($_GET[$pageParam]) ? (int) $_GET[$pageParam] : 1;
+    $page            = max(1, min($totalPages, $page));
+
+    $fromRow = $totalRows === 0 ? 0 : (($page - 1) * $resolvedPerPage) + 1;
+    $toRow   = $totalRows === 0 ? 0 : min($totalRows, $page * $resolvedPerPage);
 
     return [
-        'page'        => $page,
-        'per_page'    => $perPage,
-        'total_rows'  => $totalRows,
-        'total_pages' => $totalPages,
-        'offset'      => ($page - 1) * $perPage,
+        'page'           => $page,
+        'per_page'       => $resolvedPerPage,
+        'total_rows'     => $totalRows,
+        'total_pages'    => $totalPages,
+        'offset'         => ($page - 1) * $resolvedPerPage,
+        'from_row'       => $fromRow,
+        'to_row'         => $toRow,
+        'per_page_param' => $perPageParam,
     ];
 }
 
 /**
- * Renders accessible Bootstrap 5 pagination links preserving active query parameters.
+ * Renders accessible Bootstrap 5 pagination links with per-page selector (10/20/50/100)
+ * and First/Previous/Numbered/Next/Last controls while preserving active query parameters.
  */
 function render_pagination(string $route, array $meta, array $queryParams = [], string $pageParam = 'page'): string
 {
-    if ($meta['total_pages'] <= 1) {
-        return '';
-    }
+    $totalRows    = (int) ($meta['total_rows'] ?? 0);
+    $current      = (int) ($meta['page'] ?? 1);
+    $totalPages   = (int) ($meta['total_pages'] ?? 1);
+    $perPage      = (int) ($meta['per_page'] ?? 20);
+    $fromRow      = (int) ($meta['from_row'] ?? 0);
+    $toRow        = (int) ($meta['to_row'] ?? 0);
+    $perPageParam = (string) ($meta['per_page_param'] ?? 'per_page');
 
-    $buildUrl = static function (int $targetPage) use ($route, $queryParams, $pageParam): string {
-        $params             = array_filter($queryParams, static fn($v): bool => $v !== '' && $v !== null && $v !== 0);
+    $cleanParams = array_filter($queryParams, static fn($v): bool => $v !== '' && $v !== null && $v !== 0);
+    unset($cleanParams[$pageParam]);
+    $cleanParams[$perPageParam] = $perPage;
+
+    $buildUrl = static function (int $targetPage) use ($route, $cleanParams, $pageParam): string {
+        $params             = $cleanParams;
         $params[$pageParam] = $targetPage;
         return url($route) . '?' . http_build_query($params);
     };
 
-    $current    = $meta['page'];
-    $totalPages = $meta['total_pages'];
-    $start      = max(1, $current - 2);
-    $end        = min($totalPages, $current + 2);
+    $start = max(1, $current - 2);
+    $end   = min($totalPages, $current + 2);
 
-    $html = '<nav aria-label="Table pagination" class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3">';
-    $html .= '<div class="text-muted small">Showing page <strong>' . $current . '</strong> of <strong>' . $totalPages . '</strong> (' . $meta['total_rows'] . ' total)</div>';
-    $html .= '<ul class="pagination pagination-sm mb-0">';
+    $html  = '<div class="dpms-pagination-bar d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3 pt-2 border-top no-print">';
+    $html .= '<div class="text-muted small">';
+    if ($totalRows === 0) {
+        $html .= 'Showing <strong>0</strong> records';
+    } else {
+        $html .= 'Showing <strong>' . $fromRow . '&ndash;' . $toRow . '</strong> of <strong>' . $totalRows . '</strong> records'
+            . ' &middot; Page <strong>' . $current . '</strong> of <strong>' . $totalPages . '</strong>';
+    }
+    $html .= '</div>';
 
-    $prevDisabled = $current <= 1 ? ' disabled' : '';
-    $html .= '<li class="page-item' . $prevDisabled . '"><a class="page-link" href="' . e($buildUrl(max(1, $current - 1))) . '" aria-label="Previous">&laquo;</a></li>';
+    $html .= '<div class="d-flex flex-wrap align-items-center gap-2">';
 
-    if ($start > 1) {
-        $html .= '<li class="page-item"><a class="page-link" href="' . e($buildUrl(1)) . '">1</a></li>';
-        if ($start > 2) {
-            $html .= '<li class="page-item disabled"><span class="page-link">&hellip;</span></li>';
+    // Per-page selector (resets page to 1 cleanly on change)
+    $perPageParams = $cleanParams;
+    unset($perPageParams[$perPageParam]);
+    $html .= '<form method="get" action="' . e(url($route)) . '" class="d-inline-flex align-items-center gap-1 m-0 dpms-per-page-form">';
+    foreach ($perPageParams as $k => $v) {
+        if (is_scalar($v)) {
+            $html .= '<input type="hidden" name="' . e((string) $k) . '" value="' . e((string) $v) . '">';
         }
     }
-
-    for ($p = $start; $p <= $end; $p++) {
-        $active = $p === $current ? ' active' : '';
-        $html .= '<li class="page-item' . $active . '"><a class="page-link" href="' . e($buildUrl($p)) . '">' . $p . '</a></li>';
+    $html .= '<label class="text-muted small mb-0 text-nowrap" for="perPage_' . e(md5($route . $perPageParam)) . '">Rows:</label>';
+    $html .= '<select id="perPage_' . e(md5($route . $perPageParam)) . '" name="' . e($perPageParam) . '" class="form-select form-select-sm dpms-per-page-select" style="width:auto;" aria-label="Records per page">';
+    foreach (allowed_per_page_options() as $optSize) {
+        $html .= '<option value="' . $optSize . '"' . ($perPage === $optSize ? ' selected' : '') . '>' . $optSize . '</option>';
     }
+    $html .= '</select>';
+    $html .= '<noscript><button type="submit" class="btn btn-outline-secondary btn-sm">Go</button></noscript>';
+    $html .= '</form>';
 
-    if ($end < $totalPages) {
-        if ($end < $totalPages - 1) {
-            $html .= '<li class="page-item disabled"><span class="page-link">&hellip;</span></li>';
+    if ($totalPages > 1) {
+        $html .= '<nav aria-label="Table pagination">';
+        $html .= '<ul class="pagination pagination-sm mb-0">';
+
+        $prevDisabled = $current <= 1 ? ' disabled' : '';
+        $html .= '<li class="page-item' . $prevDisabled . '"><a class="page-link" href="' . e($buildUrl(1)) . '" aria-label="First page" title="First page">&laquo;&laquo;</a></li>';
+        $html .= '<li class="page-item' . $prevDisabled . '"><a class="page-link" href="' . e($buildUrl(max(1, $current - 1))) . '" aria-label="Previous page" title="Previous page">&lsaquo; Prev</a></li>';
+
+        if ($start > 1) {
+            $html .= '<li class="page-item"><a class="page-link" href="' . e($buildUrl(1)) . '">1</a></li>';
+            if ($start > 2) {
+                $html .= '<li class="page-item disabled"><span class="page-link">&hellip;</span></li>';
+            }
         }
-        $html .= '<li class="page-item"><a class="page-link" href="' . e($buildUrl($totalPages)) . '">' . $totalPages . '</a></li>';
+
+        for ($p = $start; $p <= $end; $p++) {
+            $active = $p === $current ? ' active' : '';
+            $html .= '<li class="page-item' . $active . '"><a class="page-link" href="' . e($buildUrl($p)) . '">' . $p . '</a></li>';
+        }
+
+        if ($end < $totalPages) {
+            if ($end < $totalPages - 1) {
+                $html .= '<li class="page-item disabled"><span class="page-link">&hellip;</span></li>';
+            }
+            $html .= '<li class="page-item"><a class="page-link" href="' . e($buildUrl($totalPages)) . '">' . $totalPages . '</a></li>';
+        }
+
+        $nextDisabled = $current >= $totalPages ? ' disabled' : '';
+        $html .= '<li class="page-item' . $nextDisabled . '"><a class="page-link" href="' . e($buildUrl(min($totalPages, $current + 1))) . '" aria-label="Next page" title="Next page">Next &rsaquo;</a></li>';
+        $html .= '<li class="page-item' . $nextDisabled . '"><a class="page-link" href="' . e($buildUrl($totalPages)) . '" aria-label="Last page" title="Last page">&raquo;&raquo;</a></li>';
+        $html .= '</ul></nav>';
     }
 
-    $nextDisabled = $current >= $totalPages ? ' disabled' : '';
-    $html .= '<li class="page-item' . $nextDisabled . '"><a class="page-link" href="' . e($buildUrl(min($totalPages, $current + 1))) . '" aria-label="Next">&raquo;</a></li>';
-    $html .= '</ul></nav>';
-
+    $html .= '</div></div>';
     return $html;
 }
 

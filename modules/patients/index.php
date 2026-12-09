@@ -187,6 +187,7 @@ if ($editId > 0 && $editRow === null) {
 // Search, Filter, Sorting & Pagination
 $search       = trim((string) ($_GET['q'] ?? ''));
 $filterGender = trim((string) ($_GET['gender'] ?? ''));
+$dateState    = resolve_date_filter($_GET, 'all');
 
 $sortMap = [
     'code'   => 'p.patient_code',
@@ -222,11 +223,12 @@ if (in_array($filterGender, ['male', 'female', 'other'], true)) {
     $whereSql .= ' AND p.gender = ?';
     $params[] = $filterGender;
 }
+date_filter_apply_sql('p.created_at', $dateState, 'datetime', $whereSql, $params);
 
 $countStmt = $pdo->prepare('SELECT COUNT(*) FROM patients p' . $whereSql);
 $countStmt->execute($params);
 $totalRows  = (int) $countStmt->fetchColumn();
-$pagination = paginate_params($totalRows, 15);
+$pagination = paginate_params($totalRows, 20);
 
 $visitSubquery = $isDoctorUser
     ? '(SELECT COUNT(*) FROM appointments a WHERE a.patient_id = p.id AND a.doctor_id = ' . (int) $ownDoctorId . ')'
@@ -249,7 +251,16 @@ if ($isDoctorUser && $ownDoctorId > 0 && !empty($patients)) {
     );
 }
 
-$queryState = ['q' => $search, 'gender' => $filterGender, 'sort' => $sort, 'dir' => $dir];
+$queryState = array_merge(
+    [
+        'q'        => $search,
+        'gender'   => $filterGender,
+        'sort'     => $sort,
+        'dir'      => $dir,
+        'per_page' => $pagination['per_page'],
+    ],
+    date_filter_query_params($dateState)
+);
 
 $pageTitle   = 'Patient Management';
 $activeMenu  = 'patients';
@@ -390,21 +401,30 @@ require_once __DIR__ . '/../../includes/sidebar.php';
 
     <div class="<?= $canManage ? 'col-lg-8' : 'col-12' ?>">
         <div class="card-clean p-4">
-            <form method="get" action="<?= e(url('modules/patients/index.php')) ?>" class="row g-2 mb-3">
-                <div class="col-md-6">
-                    <input type="text" class="form-control form-control-sm" name="q" value="<?= e($search) ?>" placeholder="Search by Patient ID, name, phone, or email...">
+            <form method="get" action="<?= e(url('modules/patients/index.php')) ?>" class="mb-3">
+                <input type="hidden" name="per_page" value="<?= e((string) $pagination['per_page']) ?>">
+                <div class="row g-2">
+                    <div class="col-md-6">
+                        <input type="text" class="form-control form-control-sm" name="q" value="<?= e($search) ?>" placeholder="Search by Patient ID, name, phone, or email...">
+                    </div>
+                    <div class="col-md-3">
+                        <select class="form-select form-select-sm" name="gender">
+                            <option value="">All Genders</option>
+                            <option value="male" <?= $filterGender === 'male' ? 'selected' : '' ?>>Male</option>
+                            <option value="female" <?= $filterGender === 'female' ? 'selected' : '' ?>>Female</option>
+                            <option value="other" <?= $filterGender === 'other' ? 'selected' : '' ?>>Other</option>
+                        </select>
+                    </div>
+                    <div class="col-md-3 d-grid">
+                        <button type="submit" name="date_preset" value="<?= e($dateState['preset']) ?>" class="btn btn-outline-secondary btn-sm"><i class="bi bi-search me-1"></i>Search</button>
+                    </div>
                 </div>
-                <div class="col-md-3">
-                    <select class="form-select form-select-sm" name="gender">
-                        <option value="">All Genders</option>
-                        <option value="male" <?= $filterGender === 'male' ? 'selected' : '' ?>>Male</option>
-                        <option value="female" <?= $filterGender === 'female' ? 'selected' : '' ?>>Female</option>
-                        <option value="other" <?= $filterGender === 'other' ? 'selected' : '' ?>>Other</option>
-                    </select>
-                </div>
-                <div class="col-md-3 d-grid">
-                    <button type="submit" class="btn btn-outline-secondary btn-sm"><i class="bi bi-search me-1"></i>Search</button>
-                </div>
+
+                <?= render_date_filter_bar([
+                    'state'      => $dateState,
+                    'clear_href' => url('modules/patients/index.php'),
+                    'label'      => 'Registration Date Range',
+                ]) ?>
             </form>
 
             <div class="table-responsive">

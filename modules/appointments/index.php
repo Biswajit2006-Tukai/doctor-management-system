@@ -78,8 +78,16 @@ if ($preDoctorId > 0 && $preDate !== '') {
 // Filters, Sorting & Pagination
 $search       = trim((string) ($_GET['q'] ?? ''));
 $filterDoctor = $isDoctorUser ? (int) $ownDoctorId : (int) ($_GET['doctor'] ?? 0);
-$filterDate   = trim((string) ($_GET['date'] ?? ''));
+$legacyDate   = trim((string) ($_GET['date'] ?? ''));
 $filterStatus = trim((string) ($_GET['status'] ?? ''));
+
+$dateInput = $_GET;
+if ($legacyDate !== '' && empty($dateInput['date_preset']) && empty($dateInput['from']) && empty($dateInput['to'])) {
+    $dateInput['date_preset'] = 'custom';
+    $dateInput['from']        = $legacyDate;
+    $dateInput['to']          = $legacyDate;
+}
+$dateState = resolve_date_filter($dateInput, 'all');
 
 $sortMap = [
     'ref'     => 'a.appointment_number',
@@ -106,14 +114,11 @@ if ($isDoctorUser) {
 }
 
 if ($search !== '') {
-    $whereSql .= ' AND (a.appointment_number LIKE ? OR p.patient_code LIKE ? OR p.first_name LIKE ? OR p.last_name LIKE ? OR p.phone LIKE ?)';
+    $whereSql .= ' AND (a.appointment_number LIKE ? OR a.token_code LIKE ? OR p.patient_code LIKE ? OR p.first_name LIKE ? OR p.last_name LIKE ? OR CONCAT(p.first_name, " ", p.last_name) LIKE ? OR p.phone LIKE ?)';
     $like = '%' . $search . '%';
-    array_push($params, $like, $like, $like, $like, $like);
+    array_push($params, $like, $like, $like, $like, $like, $like, $like);
 }
-if ($filterDate !== '') {
-    $whereSql .= ' AND a.appointment_date = ?';
-    $params[] = $filterDate;
-}
+date_filter_apply_sql('a.appointment_date', $dateState, 'date', $whereSql, $params);
 if ($filterStatus !== '') {
     $whereSql .= ' AND a.status = ?';
     $params[] = $filterStatus;
@@ -128,13 +133,15 @@ $countStmt = $pdo->prepare(
 );
 $countStmt->execute($params);
 $totalRows  = (int) $countStmt->fetchColumn();
-$pagination = paginate_params($totalRows, 15);
+$pagination = paginate_params($totalRows, 20);
 
 $orderSql = $sort === 'date'
-    ? sprintf(' ORDER BY a.appointment_date %s, a.appointment_time ASC', strtoupper($dir))
-    : sprintf(' ORDER BY %s %s, a.appointment_date DESC', $sortMap[$sort], strtoupper($dir));
+    ? sprintf(' ORDER BY a.appointment_date %s, a.appointment_time ASC, a.id DESC', strtoupper($dir))
+    : sprintf(' ORDER BY %s %s, a.appointment_date DESC, a.id DESC', $sortMap[$sort], strtoupper($dir));
 
-$sql = 'SELECT a.*, p.patient_code, p.first_name, p.last_name, p.phone AS patient_phone,
+$sql = 'SELECT a.id, a.appointment_number, a.patient_id, a.doctor_id, a.appointment_date, a.appointment_time,
+               a.visit_type, a.is_walk_in, a.token_code, a.status,
+               p.patient_code, p.first_name, p.last_name, p.phone AS patient_phone,
                u.full_name AS doctor_name, d.specialization,
                i.id AS active_invoice_id, i.invoice_number AS active_invoice_number,
                c.id AS existing_consultation_id
@@ -151,7 +158,17 @@ $stmt = $pdo->prepare($sql);
 $stmt->execute($params);
 $appointments = $stmt->fetchAll();
 
-$queryState = ['q' => $search, 'doctor' => $filterDoctor, 'date' => $filterDate, 'status' => $filterStatus, 'sort' => $sort, 'dir' => $dir];
+$queryState = array_merge(
+    [
+        'q'        => $search,
+        'doctor'   => $filterDoctor,
+        'status'   => $filterStatus,
+        'sort'     => $sort,
+        'dir'      => $dir,
+        'per_page' => $pagination['per_page'],
+    ],
+    date_filter_query_params($dateState)
+);
 
 $pageTitle   = 'Appointment Management';
 $activeMenu  = 'appointments';
@@ -306,34 +323,40 @@ require_once __DIR__ . '/../../includes/sidebar.php';
 
     <div class="<?= $canBook ? 'col-lg-8' : 'col-12' ?>">
         <div class="card-clean p-4">
-            <form method="get" action="<?= e(url('modules/appointments/index.php')) ?>" class="row g-2 mb-3">
-                <div class="col-md-4">
-                    <input type="text" class="form-control form-control-sm" name="q" value="<?= e($search) ?>" placeholder="Search ref, patient, phone...">
-                </div>
-                <?php if (!$isDoctorUser): ?>
-                    <div class="col-md-3">
-                        <select class="form-select form-select-sm" name="doctor">
-                            <option value="0">All Doctors</option>
-                            <?php foreach ($allDoctors as $d): ?>
-                                <option value="<?= e((string) $d['id']) ?>" <?= $filterDoctor === (int) $d['id'] ? 'selected' : '' ?>><?= e($d['full_name']) ?></option>
+            <form method="get" action="<?= e(url('modules/appointments/index.php')) ?>" class="mb-3">
+                <input type="hidden" name="per_page" value="<?= e((string) $pagination['per_page']) ?>">
+                <div class="row g-2">
+                    <div class="col-md-<?= $isDoctorUser ? '6' : '4' ?>">
+                        <input type="text" class="form-control form-control-sm" name="q" value="<?= e($search) ?>" placeholder="Search ref, token, patient, phone...">
+                    </div>
+                    <?php if (!$isDoctorUser): ?>
+                        <div class="col-md-4">
+                            <select class="form-select form-select-sm" name="doctor">
+                                <option value="0">All Doctors</option>
+                                <?php foreach ($allDoctors as $d): ?>
+                                    <option value="<?= e((string) $d['id']) ?>" <?= $filterDoctor === (int) $d['id'] ? 'selected' : '' ?>><?= e($d['full_name']) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                    <?php endif; ?>
+                    <div class="col-md-<?= $isDoctorUser ? '4' : '3' ?>">
+                        <select class="form-select form-select-sm" name="status">
+                            <option value="">All Status</option>
+                            <?php foreach (['scheduled', 'confirmed', 'arrived', 'waiting', 'in_consultation', 'completed', 'cancelled', 'no_show'] as $st): ?>
+                                <option value="<?= e($st) ?>" <?= $filterStatus === $st ? 'selected' : '' ?>><?= e(appointment_status_meta($st)['label']) ?></option>
                             <?php endforeach; ?>
                         </select>
                     </div>
-                <?php endif; ?>
-                <div class="col-md-2">
-                    <input type="date" class="form-control form-control-sm" name="date" value="<?= e($filterDate) ?>">
+                    <div class="col-md-<?= $isDoctorUser ? '2' : '1' ?> d-grid">
+                        <button type="submit" name="date_preset" value="<?= e($dateState['preset']) ?>" class="btn btn-outline-secondary btn-sm" title="Filter"><i class="bi bi-search"></i></button>
+                    </div>
                 </div>
-                <div class="col-md-2">
-                    <select class="form-select form-select-sm" name="status">
-                        <option value="">All Status</option>
-                        <?php foreach (['scheduled', 'confirmed', 'arrived', 'waiting', 'in_consultation', 'completed', 'cancelled', 'no_show'] as $st): ?>
-                            <option value="<?= e($st) ?>" <?= $filterStatus === $st ? 'selected' : '' ?>><?= e(appointment_status_meta($st)['label']) ?></option>
-                        <?php endforeach; ?>
-                    </select>
-                </div>
-                <div class="col-md-1 d-grid">
-                    <button type="submit" class="btn btn-outline-secondary btn-sm" title="Filter"><i class="bi bi-search"></i></button>
-                </div>
+
+                <?= render_date_filter_bar([
+                    'state'      => $dateState,
+                    'clear_href' => url('modules/appointments/index.php'),
+                    'label'      => 'Appointment Date Range',
+                ]) ?>
             </form>
 
             <div class="table-responsive">

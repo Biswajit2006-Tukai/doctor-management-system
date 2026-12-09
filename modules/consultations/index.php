@@ -15,12 +15,11 @@ if ($isDoctorUser) {
     $ownDoctorId   = $doctorProfile ? (int) $doctorProfile['id'] : 0;
 }
 
-$search       = trim((string) ($_GET['q'] ?? ''));
-$filterStatus = trim((string) ($_GET['status'] ?? ''));
-$filterDoctor = $isDoctorUser ? $ownDoctorId : (int) ($_GET['doctor'] ?? 0);
+$search        = trim((string) ($_GET['q'] ?? ''));
+$filterStatus  = trim((string) ($_GET['status'] ?? ''));
+$filterDoctor  = $isDoctorUser ? $ownDoctorId : (int) ($_GET['doctor'] ?? 0);
 $filterPatient = isset($_GET['patient_id']) ? (int) $_GET['patient_id'] : 0;
-$dateFrom     = trim((string) ($_GET['from'] ?? ''));
-$dateTo       = trim((string) ($_GET['to'] ?? ''));
+$dateState     = resolve_date_filter($_GET, 'all');
 
 $sortMap = [
     'number'     => 'c.consultation_number',
@@ -63,26 +62,20 @@ if (in_array($filterStatus, ['in_progress', 'completed'], true)) {
     $params[] = $filterStatus;
 }
 
-if ($dateFrom !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateFrom)) {
-    $whereSql .= ' AND DATE(c.created_at) >= ?';
-    $params[] = $dateFrom;
-}
-
-if ($dateTo !== '' && preg_match('/^\d{4}-\d{2}-\d{2}$/', $dateTo)) {
-    $whereSql .= ' AND DATE(c.created_at) <= ?';
-    $params[] = $dateTo;
-}
+date_filter_apply_sql('c.created_at', $dateState, 'datetime', $whereSql, $params);
 
 $summaryStmt = $pdo->prepare(
     "SELECT COUNT(*) AS total_cnt,
             SUM(CASE WHEN c.status = 'in_progress' THEN 1 ELSE 0 END) AS in_progress_cnt,
             SUM(CASE WHEN c.status = 'completed' THEN 1 ELSE 0 END) AS completed_cnt,
-            SUM(CASE WHEN c.status = 'completed' AND DATE(COALESCE(c.completed_at, c.updated_at)) = CURDATE() THEN 1 ELSE 0 END) AS completed_today_cnt
+            SUM(CASE WHEN c.status = 'completed' AND COALESCE(c.completed_at, c.updated_at) >= ? AND COALESCE(c.completed_at, c.updated_at) < ? THEN 1 ELSE 0 END) AS completed_today_cnt
      FROM consultations c
      INNER JOIN patients p ON p.id = c.patient_id
      LEFT JOIN appointments a ON a.id = c.appointment_id" . $whereSql
 );
-$summaryStmt->execute($params);
+$todayConStart = prescription_today_date() . ' 00:00:00';
+$todayConEnd   = (new DateTimeImmutable(prescription_today_date(), app_timezone()))->add(new DateInterval('P1D'))->format('Y-m-d') . ' 00:00:00';
+$summaryStmt->execute(array_merge([$todayConStart, $todayConEnd], $params));
 $summary = $summaryStmt->fetch() ?: [
     'total_cnt'           => 0,
     'in_progress_cnt'     => 0,
@@ -90,7 +83,7 @@ $summary = $summaryStmt->fetch() ?: [
     'completed_today_cnt' => 0,
 ];
 
-$pagination = paginate_params((int) $summary['total_cnt'], 15);
+$pagination = paginate_params((int) $summary['total_cnt'], 20);
 
 $sql = 'SELECT c.*, p.patient_code, p.first_name, p.last_name, p.date_of_birth, p.gender, p.allergies,
                du.full_name AS doctor_name, d.specialization,
@@ -113,16 +106,18 @@ $arrivedPatients = $isDoctorUser ? get_arrived_patients_for_doctor($pdo, $ownDoc
 $doctorPatients  = $isDoctorUser ? get_doctor_patients_list($pdo, $ownDoctorId) : [];
 $allDoctors      = !$isDoctorUser ? get_doctors_list($pdo, false) : [];
 
-$queryState = [
-    'q'          => $search,
-    'status'     => $filterStatus,
-    'doctor'     => $filterDoctor,
-    'patient_id' => $filterPatient,
-    'from'       => $dateFrom,
-    'to'         => $dateTo,
-    'sort'       => $sort,
-    'dir'        => $dir,
-];
+$queryState = array_merge(
+    [
+        'q'          => $search,
+        'status'     => $filterStatus,
+        'doctor'     => $filterDoctor,
+        'patient_id' => $filterPatient,
+        'sort'       => $sort,
+        'dir'        => $dir,
+        'per_page'   => $pagination['per_page'],
+    ],
+    date_filter_query_params($dateState)
+);
 
 $pageTitle   = 'Consultations & Clinical Notes';
 $activeMenu  = 'consultations';
@@ -307,44 +302,44 @@ require_once __DIR__ . '/../../includes/sidebar.php';
 <div class="card-clean p-4">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
         <h3 class="h6 fw-bold mb-0"><i class="bi bi-journal-medical me-2 text-primary-teal"></i>Consultation History</h3>
-        <?php if ($search !== '' || $filterStatus !== '' || $dateFrom !== '' || $dateTo !== '' || (!$isDoctorUser && $filterDoctor > 0) || $filterPatient > 0): ?>
-            <a href="<?= e(url('modules/consultations/index.php')) ?>" class="btn btn-link btn-sm text-decoration-none p-0">Clear Filters</a>
-        <?php endif; ?>
     </div>
 
-    <form method="get" action="<?= e(url('modules/consultations/index.php')) ?>" class="row g-2 mb-3">
+    <form method="get" action="<?= e(url('modules/consultations/index.php')) ?>" class="mb-3">
+        <input type="hidden" name="per_page" value="<?= e((string) $pagination['per_page']) ?>">
         <?php if ($filterPatient > 0): ?>
             <input type="hidden" name="patient_id" value="<?= e((string) $filterPatient) ?>">
         <?php endif; ?>
-        <div class="col-md-<?= $isDoctorUser ? '4' : '3' ?>">
-            <input type="text" class="form-control form-control-sm" name="q" value="<?= e($search) ?>" placeholder="Search CON #, patient, complaint, diagnosis...">
-        </div>
-        <?php if (!$isDoctorUser): ?>
-            <div class="col-md-3">
-                <select name="doctor" class="form-select form-select-sm">
-                    <option value="0">All Doctors</option>
-                    <?php foreach ($allDoctors as $d): ?>
-                        <option value="<?= e((string) $d['id']) ?>" <?= $filterDoctor === (int) $d['id'] ? 'selected' : '' ?>><?= e($d['full_name']) ?></option>
-                    <?php endforeach; ?>
+        <div class="row g-2">
+            <div class="col-md-<?= $isDoctorUser ? '6' : '4' ?>">
+                <input type="text" class="form-control form-control-sm" name="q" value="<?= e($search) ?>" placeholder="Search CON #, patient, complaint, diagnosis...">
+            </div>
+            <?php if (!$isDoctorUser): ?>
+                <div class="col-md-4">
+                    <select name="doctor" class="form-select form-select-sm">
+                        <option value="0">All Doctors</option>
+                        <?php foreach ($allDoctors as $d): ?>
+                            <option value="<?= e((string) $d['id']) ?>" <?= $filterDoctor === (int) $d['id'] ? 'selected' : '' ?>><?= e($d['full_name']) ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+            <?php endif; ?>
+            <div class="col-md-<?= $isDoctorUser ? '4' : '3' ?>">
+                <select name="status" class="form-select form-select-sm">
+                    <option value="">All Statuses</option>
+                    <option value="in_progress" <?= $filterStatus === 'in_progress' ? 'selected' : '' ?>>In Progress</option>
+                    <option value="completed" <?= $filterStatus === 'completed' ? 'selected' : '' ?>>Completed</option>
                 </select>
             </div>
-        <?php endif; ?>
-        <div class="col-md-2">
-            <select name="status" class="form-select form-select-sm">
-                <option value="">All Statuses</option>
-                <option value="in_progress" <?= $filterStatus === 'in_progress' ? 'selected' : '' ?>>In Progress</option>
-                <option value="completed" <?= $filterStatus === 'completed' ? 'selected' : '' ?>>Completed</option>
-            </select>
+            <div class="col-md-<?= $isDoctorUser ? '2' : '1' ?> d-grid">
+                <button type="submit" name="date_preset" value="<?= e($dateState['preset']) ?>" class="btn btn-outline-secondary btn-sm"><i class="bi bi-search me-1"></i>Filter</button>
+            </div>
         </div>
-        <div class="col-md-2">
-            <input type="date" class="form-control form-control-sm" name="from" value="<?= e($dateFrom) ?>" title="From date">
-        </div>
-        <div class="col-md-2">
-            <input type="date" class="form-control form-control-sm" name="to" value="<?= e($dateTo) ?>" title="To date">
-        </div>
-        <div class="col-md-<?= $isDoctorUser ? '2' : '12 col-lg-1' ?> d-grid">
-            <button type="submit" class="btn btn-outline-secondary btn-sm"><i class="bi bi-search me-1"></i>Filter</button>
-        </div>
+
+        <?= render_date_filter_bar([
+            'state'      => $dateState,
+            'clear_href' => url('modules/consultations/index.php' . ($filterPatient > 0 ? '?patient_id=' . $filterPatient : '')),
+            'label'      => 'Consultation Date Range',
+        ]) ?>
     </form>
 
     <div class="table-responsive">

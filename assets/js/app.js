@@ -264,4 +264,33 @@ document.addEventListener('DOMContentLoaded', () => {
             });
         });
     });
+
+    // Server-side per-page selector auto-submit
+    document.querySelectorAll('.dpms-per-page-select').forEach((sel) => {
+        sel.addEventListener('change', () => {
+            const form = sel.closest('form');
+            if (form) form.submit();
+        });
+    });
+
+    // Global date filter client validation (start_date <= end_date)
+    document.querySelectorAll('[data-date-filter-panel]').forEach((panel) => {
+        const fromIn = panel.querySelector('.dpms-df-from');
+        const toIn = panel.querySelector('.dpms-df-to');
+        if (!fromIn || !toIn) return;
+
+        const syncRangeValidity = () => {
+            const f = fromIn.value.trim();
+            const t = toIn.value.trim();
+            if (f !== '' && t !== '' && f > t) {
+                toIn.setCustomValidity('End date must be on or after Start date.');
+            } else {
+                toIn.setCustomValidity('');
+            }
+        };
+
+        fromIn.addEventListener('change', syncRangeValidity);
+        toIn.addEventListener('change', syncRangeValidity);
+        syncRangeValidity();
+    });
 });
